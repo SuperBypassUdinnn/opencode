@@ -15,7 +15,7 @@ This repository is the personal fork of `anomalyco/opencode` (upstream). It carr
 - `fork-check.yml`: lint, typecheck, and affected unit tests on `ubuntu-latest` (push, PR, dispatch).
 - `fork-release.yml`: builds the Linux CLI archives and publishes the `v<upstream>-fork.<n>` GitHub release; that release is the future target of an `opencode upgrade` redirect.
 - Every upstream workflow is disabled through the Actions API on purpose (Blacksmith runners do not exist here, and release, deploy, and triage bots must not run on the fork). Never edit upstream workflow files: fork CI lives only in new `fork-*.yml` files, and `fork-sync` re-disables upstream workflows after each push because a changed workflow file can re-enable itself.
-- The `dev` ruleset blocks force pushes and branch deletions with a bypass for repository admin and GitHub Actions, and requires `fork-check` on PR merges.
+- The `dev` ruleset blocks branch deletions, requires linear history, and requires `fork-check` before PR merges, with a bypass for repository admin. Force pushes stay allowed on purpose: GitHub cannot be a bypass actor on a personal repository, and `fork-sync` force-pushes with its token; it is the only expected force-pusher and always uses `--force-with-lease`.
 
 ## Fork change rules
 
