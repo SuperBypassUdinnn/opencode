@@ -62,7 +62,10 @@ jobs:
           if [ -n "${INPUT_VERSION:-}" ]; then
             version="v${INPUT_VERSION#v}"
           fi
+          # The release tag keeps the leading "v"; the embedded build version must not carry it,
+          # or the upgrade command's installed-version comparison never matches.
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "raw=${version#v}" >> "$GITHUB_OUTPUT"
 
       - name: Build Rune Web bundle
         if: ${{ !inputs.skip_web_ui }}
@@ -78,15 +81,17 @@ jobs:
       - name: Build CLI
         working-directory: packages/cli
         env:
-          OPENCODE_VERSION: ${{ steps.version.outputs.version }}
+          OPENCODE_VERSION: ${{ steps.version.outputs.raw }}
           OPENCODE_CHANNEL: latest
+          # Embedded into the binary: opencode upgrade resolves against this repository's Releases.
+          OPENCODE_FORK_RELEASES_REPO: ${{ github.repository }}
           BUN_COMPILE_RELEASE: bun-v1.4.4
           GH_TOKEN: ${{ github.token }} # raises the rate limit for Bun release downloads
         run: bun run build
 
       - name: Pack archives
         env:
-          OPENCODE_VERSION: ${{ steps.version.outputs.version }}
+          OPENCODE_VERSION: ${{ steps.version.outputs.raw }}
           OPENCODE_CHANNEL: latest
         run: bun run pack
 

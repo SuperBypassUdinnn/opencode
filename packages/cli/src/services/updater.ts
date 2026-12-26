@@ -1,7 +1,8 @@
 import { Global } from "@opencode/util/global"
 import { AppProcess } from "@opencode/util/process"
 import { EffectFlock } from "@opencode/util/effect-flock"
-import { OPENCODE_ARTIFACT, OPENCODE_CHANNEL, OPENCODE_LOCAL, OPENCODE_VERSION } from "../version"
+import { OPENCODE_ARTIFACT, OPENCODE_CHANNEL, OPENCODE_FORK_RELEASES_REPO, OPENCODE_LOCAL, OPENCODE_VERSION } from "../version"
+import { ForkUpgradeError, forkInstall, forkLatestVersion } from "./fork-updater"
 import { Context, Duration, Effect, FileSystem, Layer, Option, Ref, Schema } from "effect"
 import { ChildProcess } from "effect/process"
 import { parse, type ParseError } from "jsonc-parser"
@@ -318,6 +319,9 @@ const make = Effect.gen(function* () {
   }
 
   const release = Effect.fnUntraced(function* (method?: Method) {
+    // Fork builds resolve every update check against the fork's GitHub Releases instead of the
+    // upstream update service; the distribution distinction (npm/homebrew) does not apply to them.
+    if (OPENCODE_FORK_RELEASES_REPO) return { package: "opencode", version: yield* forkLatestVersion() }
     const distribution = method === "brew" ? "homebrew" : "npm"
     // Homebrew Core builds its formula on its own schedule, so the tap release does not describe it.
     const core = method === "brew" && installedFormula === "opencode"
@@ -484,6 +488,15 @@ const make = Effect.gen(function* () {
   const upgrade = Effect.fnUntraced(function* (method: Method, input: string) {
     if (!parseReleaseVersion(input)) return yield* Effect.fail(new Error(`Invalid version: ${input}`))
     const version = input.trim().replace(/^v/, "")
+    if (OPENCODE_FORK_RELEASES_REPO && method !== "curl")
+      return yield* Effect.fail(
+        new UpgradeError({
+          title: "Fork releases only replace the standalone binary",
+          detail:
+            "This fork distributes through GitHub Releases, which updates the standalone opencode binary (the curl install) only.",
+          retry: "Extract the release archive for your platform and replace the binary on PATH, then run opencode upgrade again.",
+        }),
+      )
     const packageName =
       method === "winget"
         ? wingetPackage
@@ -534,6 +547,7 @@ const make = Effect.gen(function* () {
           )
         }
         if (method === "curl") {
+          if (OPENCODE_FORK_RELEASES_REPO) return yield* retaining(method, forkInstall(version))
           const bash = yield* installerBash()
           yield* fs.makeDirectory(global.cache, { recursive: true })
           const directory = yield* temporaryDirectory("update-")
@@ -578,7 +592,9 @@ const make = Effect.gen(function* () {
       Effect.mapError((cause) =>
         cause instanceof UpgradeError
           ? cause
-          : new UpgradeError(
+          : cause instanceof ForkUpgradeError
+            ? new UpgradeError(cause)
+            : new UpgradeError(
               {
                 title: "Could not prepare the OpenCode upgrade",
                 detail: errorDetail(cause),
