@@ -171,7 +171,9 @@ jobs:
 
       - name: Trigger fork release build
         if: steps.sync.outputs.moved == 'true'
-        run: gh workflow run fork-release.yml --ref dev
+        # gh resolves the repository from git remotes when --repo is absent; the upstream remote
+        # added earlier in this job would win, so pin it explicitly.
+        run: gh workflow run fork-release.yml --repo "$GITHUB_REPOSITORY" --ref dev
         env:
           GH_TOKEN: ${{ github.token }}
 
