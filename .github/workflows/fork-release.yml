@@ -1,0 +1,115 @@
+name: fork-release
+
+# Builds the fork CLI from dev and publishes it as a GitHub release v<upstream>-fork.<n>, the
+# future target of the `opencode upgrade` redirect (see AGENTS.md, "Fork"). The version derives
+# from the fork-base release tag; -fork.N increments per release. The embedded web UI needs the
+# Rune Web bundle (Rust + wasm toolchain); skip_web_ui builds a headless binary instead. Dispatched
+# by fork-sync after every release adoption, and runnable manually.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Override fork version (default: auto from fork-base, e.g. v2.6.7-fork.1)"
+        type: string
+        default: ""
+      skip_web_ui:
+        description: "Build without the embedded Rune Web bundle (headless CLI)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: fork-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  fork-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout dev
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: dev
+          fetch-depth: 0
+
+      - name: Setup Bun
+        uses: ./.github/actions/setup-bun
+        with:
+          cache: "false"
+
+      - name: Resolve fork version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          base="$(git tag --points-at fork-base | grep -E '^v[0-9]' | tail -n 1 || true)"
+          if [ -z "$base" ]; then
+            echo "::error::fork-base tag not found or not pointing at a release tag; run fork-sync first" >&2
+            exit 1
+          fi
+          base="${base#v}"
+          n="$(
+            gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --paginate --jq '.[].tag_name' \
+              | grep -cE "^v${base}-fork\\." || true
+          )"
+          version="v${base}-fork.$((n + 1))"
+          if [ -n "${INPUT_VERSION:-}" ]; then
+            version="v${INPUT_VERSION#v}"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Build Rune Web bundle
+        if: ${{ !inputs.skip_web_ui }}
+        working-directory: packages/desktop
+        run: |
+          set -euo pipefail
+          rustup target add wasm32-unknown-unknown
+          bindgen="$(awk '/^name = "wasm-bindgen"$/{getline; print; exit}' Cargo.lock | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')"
+          echo "Installing wasm-bindgen-cli ${bindgen}"
+          cargo install wasm-bindgen-cli --version "$bindgen" --locked
+          pwsh scripts/web.ps1 -NoServe
+
+      - name: Build CLI
+        working-directory: packages/cli
+        env:
+          OPENCODE_VERSION: ${{ steps.version.outputs.version }}
+          OPENCODE_CHANNEL: latest
+          BUN_COMPILE_RELEASE: bun-v1.4.4
+          GH_TOKEN: ${{ github.token }} # raises the rate limit for Bun release downloads
+        run: bun run build
+
+      - name: Pack archives
+        env:
+          OPENCODE_VERSION: ${{ steps.version.outputs.version }}
+          OPENCODE_CHANNEL: latest
+        run: bun run pack
+
+      - name: Collect Linux archives and checksums
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/fork-release"
+          cp dist/archives/opencode-linux-*.tar.gz "$RUNNER_TEMP/fork-release/"
+          (cd "$RUNNER_TEMP/fork-release" && sha256sum opencode-linux-*.tar.gz > SHA256SUMS-linux)
+          ls -la "$RUNNER_TEMP/fork-release"
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            echo "::error::Release $VERSION already exists" >&2
+            exit 1
+          fi
+          gh release create "$VERSION" "$RUNNER_TEMP"/fork-release/* \
+            --target "$GITHUB_SHA" \
+            --title "opencode $VERSION (fork)" \
+            --notes "Fork build on top of upstream release \`${VERSION%-fork.*}\`. Linux x64/arm64 archives (glibc and musl); verify with SHA256SUMS-linux. Install: extract and put \`opencode\` on PATH."
+          gh release view "$VERSION" --json url,assets --jq '"url: " + .url, (.assets[] | "asset: " + .name)'

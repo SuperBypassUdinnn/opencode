@@ -1,3 +1,6 @@
+> [!NOTE]
+> Personal fork of [opencode](https://github.com/anomalyco/opencode) for fork-specific features and self-maintained fixes. CI rebases `dev` onto the latest upstream release daily and publishes installable Linux builds under [Releases](../../releases). See [AGENTS.md](AGENTS.md) for the fork workflow.
+
 <p align="center">
   <a href="https://opencode.ai">
     <picture>

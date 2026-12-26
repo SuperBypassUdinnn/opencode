@@ -1,0 +1,161 @@
+name: fork-sync
+
+# Daily rebase of dev onto the newest upstream stable release tag (anomalyco/opencode). dev is
+# always "<latest upstream release tag> + fork commits on top"; the moving fork-base tag records
+# the release the current fork commits sit on, so fork commits are unambiguous across upstream
+# history rewrites. The workflow force-pushes dev: local clones must be realigned after a sync
+# (git fetch origin && git reset --hard origin/dev), documented in AGENTS.md. On a rebase conflict
+# it aborts, writes the log to the run summary, and fails without pushing anything. Upstream
+# workflow files are never edited; after every successful push this workflow re-disables every
+# non-fork workflow because pushing a changed workflow file can re-enable it.
+
+on:
+  schedule:
+    - cron: "41 3 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Report the next sync without pushing"
+        type: boolean
+        default: false
+
+concurrency:
+  group: fork-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: write
+
+env:
+  UPSTREAM: anomalyco/opencode
+
+jobs:
+  fork-sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout fork dev
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: dev
+          fetch-depth: 0
+
+      - name: Resolve latest upstream release
+        id: resolve
+        run: |
+          set -euo pipefail
+          git remote add upstream "https://github.com/${UPSTREAM}.git"
+          # Stable release tags look like v2.6.7; pre-release (dashed) and cli-rs-* tags never qualify.
+          latest="$(
+            git ls-remote --tags upstream 'refs/tags/v[0-9]*' \
+              | awk -F'\t' '/\^\{\}$/ {next} {sub("refs/tags/", "", $2); print $2}' \
+              | grep -v -- '-' | sort -V | tail -n 1
+          )"
+          if [ -z "$latest" ]; then
+            echo "::error::No upstream release tag found on ${UPSTREAM}" >&2
+            exit 1
+          fi
+          git fetch upstream tag "$latest" --no-tags
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          echo "latest_sha=$(git rev-parse "$latest")" >> "$GITHUB_OUTPUT"
+
+      - name: Rebase dev onto the latest release
+        id: sync
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          latest="${{ steps.resolve.outputs.latest }}"
+          latest_sha="${{ steps.resolve.outputs.latest_sha }}"
+          git config user.name "fork-sync"
+          git config user.email "actions-user@users.noreply.github.com"
+
+          base="none"
+          if git rev-parse -q --verify refs/tags/fork-base >/dev/null 2>&1; then
+            base="$(git rev-parse fork-base)"
+          fi
+
+          if [ "$base" != "none" ] && [ "$base" = "$latest_sha" ]; then
+            echo "Already on $latest; nothing to do."
+            exit 0
+          fi
+
+          if [ "$base" = "none" ]; then
+            # First adoption: refuse to reset dev when it holds work beyond upstream dev.
+            git fetch upstream dev --no-tags
+            ahead="$(git rev-list --count upstream/dev..dev)"
+            if [ "$ahead" -ne 0 ]; then
+              echo "::error::No fork-base tag, but dev has $ahead commit(s) not on upstream dev. Adopt the latest release manually before enabling the automation." >&2
+              exit 1
+            fi
+            echo "First adoption: resetting dev to $latest (no fork commits exist yet)."
+            git reset --hard "$latest"
+          else
+            count="$(git rev-list --count fork-base..dev)"
+            echo "Rebasing $count fork commit(s) from $(git describe --tags --always fork-base) onto $latest."
+            if [ "$count" -eq 0 ]; then
+              git reset --hard "$latest"
+            else
+              git rebase --onto "$latest" fork-base dev || {
+                git rebase --abort
+                {
+                  echo "### fork-sync conflict"
+                  echo ""
+                  echo "Rebasing fork commits onto \`$latest\` conflicts. Resolve locally:"
+                  echo ""
+                  echo '```bash'
+                  echo "git fetch origin && git tag -f fork-base $latest --no-sign"
+                  echo "git rebase --onto $latest fork-base@{1} dev"
+                  echo '```'
+                  echo ""
+                  echo "Then force-push dev and fork-base. No commit was pushed by this run."
+                } >> "$GITHUB_STEP_SUMMARY"
+                echo "::error::Rebase of fork commits onto $latest conflicts. See the run summary. Nothing was pushed." >&2
+                exit 1
+              }
+            fi
+          fi
+
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "DRY RUN: would force-push dev $(git rev-parse --short dev) and move fork-base to $latest."
+            exit 0
+          fi
+
+          git tag -f fork-base "$latest"
+          git push origin dev --force-with-lease
+          git push origin refs/tags/fork-base --force
+          echo "moved=true" >> "$GITHUB_OUTPUT"
+
+      - name: Run summary
+        if: always()
+        env:
+          LATEST: ${{ steps.resolve.outputs.latest }}
+          MOVED: ${{ steps.sync.outputs.moved }}
+        run: |
+          {
+            echo "### fork-sync"
+            echo "- latest upstream release: ${LATEST:-unknown}"
+            echo "- result: $([ "${MOVED:-}" = "true" ] && echo "dev moved to ${LATEST}" || echo "no move (up to date, dry run, or failed)")"
+            echo "- dev head: $(git rev-parse --short dev 2>/dev/null || echo 'n/a')"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Re-disable upstream workflows
+        run: |
+          set -euo pipefail
+          # Pushing a changed workflow file re-enables it; keep every non-fork workflow off this fork.
+          for id in $(
+            gh api "repos/${GITHUB_REPOSITORY}/actions/workflows" --paginate \
+              --jq '.workflows[] | select(.path | test("workflows/fork-") | not) | .id'
+          ); do
+            gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/$id/disable" >/dev/null
+          done
+          echo "Upstream workflows re-disabled."
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Trigger fork release build
+        if: steps.sync.outputs.moved == 'true'
+        run: gh workflow run fork-release.yml --ref dev
+        env:
+          GH_TOKEN: ${{ github.token }}

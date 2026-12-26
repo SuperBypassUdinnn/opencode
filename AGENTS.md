@@ -1,3 +1,30 @@
+# Fork
+
+This repository is the personal fork of `anomalyco/opencode` (upstream). It carries fork-specific features and self-maintained fixes while tracking upstream releases.
+
+## Fork sync
+
+- `dev` is always the newest upstream stable release tag plus fork commits on top of it, never upstream `dev` itself.
+- The moving `fork-base` tag marks the release the current fork commits sit on; fork commits are exactly `fork-base..dev`.
+- `fork-sync.yml` runs daily: it rebases `fork-base..dev` onto the newest upstream `v*` release tag and force-pushes `dev`. It never merges upstream into `dev`, and on a conflict it aborts without pushing anything.
+- After a CI sync force-push, local clones are behind: run `git fetch origin && git reset --hard origin/dev`. Do not rewrite fork history locally and push it; let `fork-sync` do the rebasing.
+- Do not delete or hand-move `fork-base`, except when resolving a reported rebase conflict.
+
+## Fork CI
+
+- `fork-check.yml`: lint, typecheck, and affected unit tests on `ubuntu-latest` (push, PR, dispatch).
+- `fork-release.yml`: builds the Linux CLI archives and publishes the `v<upstream>-fork.<n>` GitHub release; that release is the future target of an `opencode upgrade` redirect.
+- Every upstream workflow is disabled through the Actions API on purpose (Blacksmith runners do not exist here, and release, deploy, and triage bots must not run on the fork). Never edit upstream workflow files: fork CI lives only in new `fork-*.yml` files, and `fork-sync` re-disables upstream workflows after each push because a changed workflow file can re-enable itself.
+- The `dev` ruleset blocks force pushes and branch deletions with a bypass for repository admin and GitHub Actions, and requires `fork-check` on PR merges.
+
+## Fork change rules
+
+- Land fork features as new files when possible; otherwise keep edits small and localized, since every edit replays as a rebase conflict candidate on each upstream release.
+- Keep the README fork notice small for the same reason.
+- Upstream conventions below apply unchanged to fork work.
+
+## Upstream development
+
 - After changing the public Protocol or Server `HttpApi`, run `bun run generate` from `packages/client` (it also regenerates the Rust client's API files in `packages/cli-rs`, which needs `rustfmt`). Do not edit generated client files directly.
 - Keep `@opencode/ai` (`packages/ai`) and `opencode-ai` (`packages/ai-rs`) in sync at all times; see `packages/ai/AGENTS.md` and `packages/ai-rs/AGENTS.md`.
 - Keep runtime dependencies directed from Schema to Core and Protocol, then from Core and Protocol to Server. Client runtime code may depend on Schema and Protocol but never Core or Server; `sdk` composes Client, Core, and Server.
