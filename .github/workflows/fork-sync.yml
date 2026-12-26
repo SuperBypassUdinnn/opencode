@@ -71,6 +71,22 @@ jobs:
           git config user.name "fork-sync"
           git config user.email "actions-user@users.noreply.github.com"
 
+          report_conflict() {
+            {
+              echo "### fork-sync conflict"
+              echo ""
+              echo "Rebasing fork commits onto \`$latest\` conflicts. Nothing was pushed. Resolve locally:"
+              echo ""
+              echo '```bash'
+              echo "git fetch origin"
+              echo "git tag -f fork-base $latest"
+              echo "git rebase --onto $latest fork-base@{1} dev   # first adoption: git rebase --onto $latest upstream/dev dev"
+              echo '```'
+              echo ""
+              echo "Then force-push dev and fork-base."
+            } >> "$GITHUB_STEP_SUMMARY"
+          }
+
           base="none"
           if git rev-parse -q --verify refs/tags/fork-base >/dev/null 2>&1; then
             base="$(git rev-parse fork-base)"
@@ -82,15 +98,21 @@ jobs:
           fi
 
           if [ "$base" = "none" ]; then
-            # First adoption: refuse to reset dev when it holds work beyond upstream dev.
+            # First adoption: fork commits are everything dev has beyond upstream dev.
             git fetch upstream dev --no-tags
             ahead="$(git rev-list --count upstream/dev..dev)"
-            if [ "$ahead" -ne 0 ]; then
-              echo "::error::No fork-base tag, but dev has $ahead commit(s) not on upstream dev. Adopt the latest release manually before enabling the automation." >&2
-              exit 1
+            if [ "$ahead" -eq 0 ]; then
+              echo "First adoption: resetting dev to $latest (no fork commits exist yet)."
+              git reset --hard "$latest"
+            else
+              echo "First adoption: rebasing $ahead fork commit(s) onto $latest."
+              git rebase --onto "$latest" upstream/dev dev || {
+                git rebase --abort
+                report_conflict
+                echo "::error::First-adoption rebase onto $latest conflicts. See the run summary. Nothing was pushed." >&2
+                exit 1
+              }
             fi
-            echo "First adoption: resetting dev to $latest (no fork commits exist yet)."
-            git reset --hard "$latest"
           else
             count="$(git rev-list --count fork-base..dev)"
             echo "Rebasing $count fork commit(s) from $(git describe --tags --always fork-base) onto $latest."
@@ -99,18 +121,7 @@ jobs:
             else
               git rebase --onto "$latest" fork-base dev || {
                 git rebase --abort
-                {
-                  echo "### fork-sync conflict"
-                  echo ""
-                  echo "Rebasing fork commits onto \`$latest\` conflicts. Resolve locally:"
-                  echo ""
-                  echo '```bash'
-                  echo "git fetch origin && git tag -f fork-base $latest --no-sign"
-                  echo "git rebase --onto $latest fork-base@{1} dev"
-                  echo '```'
-                  echo ""
-                  echo "Then force-push dev and fork-base. No commit was pushed by this run."
-                } >> "$GITHUB_STEP_SUMMARY"
+                report_conflict
                 echo "::error::Rebase of fork commits onto $latest conflicts. See the run summary. Nothing was pushed." >&2
                 exit 1
               }
