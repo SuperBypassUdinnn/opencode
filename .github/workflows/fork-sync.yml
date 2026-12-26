@@ -151,22 +151,23 @@ jobs:
             echo "- dev head: $(git rev-parse --short dev 2>/dev/null || echo 'n/a')"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Trigger fork release build
+        if: steps.sync.outputs.moved == 'true'
+        run: gh workflow run fork-release.yml --ref dev
+        env:
+          GH_TOKEN: ${{ github.token }}
+
       - name: Re-disable upstream workflows
         run: |
           set -euo pipefail
-          # Pushing a changed workflow file re-enables it; keep every non-fork workflow off this fork.
+          # Pushing a changed workflow file re-enables it; keep every non-fork workflow off this
+          # fork. Only currently active workflows can be disabled; already disabled ones 403.
           for id in $(
             gh api "repos/${GITHUB_REPOSITORY}/actions/workflows" --paginate \
-              --jq '.workflows[] | select(.path | test("workflows/fork-") | not) | .id'
+              --jq '.workflows[] | select((.path | test("workflows/fork-") | not) and .state == "active") | .id'
           ); do
             gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/$id/disable" >/dev/null
           done
           echo "Upstream workflows re-disabled."
-        env:
-          GH_TOKEN: ${{ github.token }}
-
-      - name: Trigger fork release build
-        if: steps.sync.outputs.moved == 'true'
-        run: gh workflow run fork-release.yml --ref dev
         env:
           GH_TOKEN: ${{ github.token }}
