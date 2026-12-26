@@ -134,8 +134,26 @@ jobs:
           fi
 
           git tag -f fork-base "$latest"
-          git push origin dev --force-with-lease
-          git push origin refs/tags/fork-base --force
+          # GitHub's server-side workflow-file permission check intermittently times out and
+          # rejects pushes that touch .github/workflows ("workflows scope may be required");
+          # retrying the identical push succeeds.
+          push_with_retry() {
+            local attempt ok=1
+            for attempt in 1 2 3; do
+              if git push "$@"; then
+                ok=0
+                break
+              fi
+              echo "Push attempt $attempt failed; retrying in 30s."
+              sleep 30
+            done
+            if [ "$ok" -ne 0 ]; then
+              echo "::error::Push failed after 3 attempts." >&2
+              exit 1
+            fi
+          }
+          push_with_retry origin dev --force-with-lease
+          push_with_retry origin refs/tags/fork-base --force
           echo "moved=true" >> "$GITHUB_OUTPUT"
 
       - name: Run summary
