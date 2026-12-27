@@ -376,3 +376,50 @@ describe("Host.resolve", () => {
     })
   })
 })
+
+describe("fromPromise session.toolPart", () => {
+  it("resolves false on typed host failures", async () => {
+    const { Effect } = await import("effect")
+    const { fromPromise } = await import("../src/promise/adapter.js")
+    const { Session } = await import("@opencode/schema/session")
+    const observed: Array<boolean> = []
+    const adapted = fromPromise({
+      id: "tool-part-adapter-test",
+      setup: async (ctx) => {
+        const sessionID = Session.ID.make("ses_tool_part_adapter")
+        observed.push(await ctx.session.toolPart.start({ sessionID, id: "c1", name: "run_command" }))
+        observed.push(await ctx.session.toolPart.complete({ sessionID, id: "c1", output: "ok" }))
+        observed.push(await ctx.session.toolPart.fail({ sessionID, id: "c1", message: "boom" }))
+      },
+    })
+    const noop = () => Effect.die("unused")
+    const stub = (): unknown =>
+      new Proxy(noop, {
+        get: (_target, prop) => (prop === "then" ? undefined : stub()),
+      })
+    const host = new Proxy(
+      {
+        session: new Proxy(
+          {
+            toolPart: {
+              start: () => Effect.fail({ message: "no active step" }),
+              complete: () => Effect.fail({ message: "no active step" }),
+              fail: () => Effect.fail({ message: "no active step" }),
+            },
+          },
+          {
+            get: (target, prop) =>
+              prop in target ? target[prop as keyof typeof target] : stub(),
+          },
+        ),
+      },
+      {
+        get: (target, prop) => (prop in target ? target[prop as keyof typeof target] : stub()),
+      },
+    )
+    await Effect.runPromise(
+      adapted.effect(host as unknown as Parameters<typeof adapted.effect>[0]).pipe(Effect.scoped),
+    )
+    assert.deepEqual(observed, [false, false, false])
+  })
+})
