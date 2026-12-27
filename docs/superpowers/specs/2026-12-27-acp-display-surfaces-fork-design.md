@@ -1,6 +1,6 @@
 # ACP Display Surfaces in the Fork — Design Spec
 
-Status: Phase 1 delivered; Phase 2a delivered; Phase 2b pending
+Status: Phase 1 delivered; Phase 2a delivered; Phase 2b delivered (live acceptance pending, owner-driven)
 Date: 2026-12-27
 Repository: personal fork `opencode` (branch `dev`; fork-only strategy, no upstream PRs from this work)
 Origin: re-evaluation of the parked ask_question workstream plus native tool display, now enabled by fork-local core changes. Contract sources: upstream issues anomalyco/opencode #73708 (Plugin API for display-only tool parts from external agent runtimes) and #70022 (metadata on provider-executed tool results, so ACP agents can show edit/write diff views) — both filed by the owner. Implementation baseline: the owner's proof-of-concept patch `~/.local/state/opencode-work/acp-tool-parts/core-route3.patch` (2026-12-18, 760 lines), whose architecture this spec adopts.
