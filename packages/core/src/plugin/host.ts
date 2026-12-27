@@ -26,6 +26,7 @@ import { Model } from "../model.js"
 import { Mcp } from "../mcp/index.js"
 import { Session } from "../session.js"
 import { InstructionEntry } from "../session/instruction-entry.js"
+import { SessionToolParts } from "../session/tool-parts.js"
 import { PersistentPty } from "../persistent-pty.js"
 import { Provider } from "../provider.js"
 import { PushList } from "../push/list.js"
@@ -71,6 +72,7 @@ export const makeFactory = Effect.fn("PluginHost.makeFactory")(function* (plugin
   const mcp = yield* Mcp.Service
   const environment = yield* Environment.Service
   const forms = yield* Form.Service
+  const toolParts = yield* SessionToolParts.Service
   const location = yield* Location.Service
   const reference = yield* Reference.Service
   const rpc = yield* Rpc.Service
@@ -179,6 +181,26 @@ export const makeFactory = Effect.fn("PluginHost.makeFactory")(function* (plugin
           info.sessionID === sessionID ? Effect.succeed(info) : Effect.fail(new Form.NotFoundError({ id: formID })),
         ),
       )
+
+  // Display-only tool parts publish onto the active step of the Session's
+  // Location, like the HTTP routes resolve a Session's services.
+  const sessionToolParts = <A, E, R>(
+    sessionID: string,
+    use: (parts: SessionToolParts.Interface, id: Session.ID) => Effect.Effect<A, E, R>,
+  ) =>
+    Schema.decodeUnknownEffect(Session.ID)(sessionID).pipe(
+      Effect.flatMap((id) =>
+        sessions.get(id).pipe(
+          Effect.flatMap((session) =>
+            isCurrentLocation(session.location)
+              ? use(toolParts, id)
+              : Effect.flatMap(SessionToolParts.Service, (parts) => use(parts, id)).pipe(
+                  Effect.provide(locations.get(session.location)),
+                ),
+          ),
+        ),
+      ),
+    )
 
   const decodeWorktree = Schema.decodeUnknownEffect(Worktree.Info)
   const decodeWorktrees = Schema.decodeUnknownEffect(Schema.Array(Worktree.ListEntry))
@@ -728,6 +750,20 @@ export const makeFactory = Effect.fn("PluginHost.makeFactory")(function* (plugin
             ),
           ),
       },
+      toolPart: {
+        start: (input) =>
+          sessionToolParts(input.sessionID, (parts, id) =>
+            parts.active(id).pipe(Effect.flatMap((entry) => entry.displayTool.start(input))),
+          ),
+        complete: (input) =>
+          sessionToolParts(input.sessionID, (parts, id) =>
+            parts.active(id).pipe(Effect.flatMap((entry) => entry.displayTool.complete(input))),
+          ),
+        fail: (input) =>
+          sessionToolParts(input.sessionID, (parts, id) =>
+            parts.active(id).pipe(Effect.flatMap((entry) => entry.displayTool.fail(input))),
+          ),
+      },
       instructions: {
         entry: {
           list: Effect.fn(function* (input) {
@@ -805,6 +841,7 @@ export const requirements = LayerNode.group([
   PluginHooks.node,
   Session.node,
   InstructionEntry.node,
+  SessionToolParts.node,
   PersistentPty.node,
   LocationServiceMap.node,
   PushList.node,
