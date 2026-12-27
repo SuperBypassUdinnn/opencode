@@ -1694,6 +1694,16 @@ export function createData(config: CreateDataInput) {
       case "permission.replied":
         removePermission(event.data.sessionID, event.data.requestID)
         return
+      case "form.created":
+        formUpdates.get(event.data.form.sessionID)?.set(event.data.form.id, event.data.form)
+        if (store.session.form[event.data.form.sessionID]?.some((form) => form.id === event.data.form.id)) return
+        setStore("session", "form", event.data.form.sessionID, [
+          ...(store.session.form[event.data.form.sessionID] ?? []),
+          event.data.form.sessionID === "global"
+            ? { ...event.data.form, location: event.location ?? defaultLocation() }
+            : event.data.form,
+        ])
+        return
       case "form.replied":
       case "form.cancelled":
         removeForm(event.data.sessionID, event.data.id, event.location)
@@ -1757,14 +1767,6 @@ export function createData(config: CreateDataInput) {
         // The event names only the current branch. Reload the rest: the default branch and provider can change with
         // it, and a read served before the location's VCS provider loaded has neither.
         refreshLocation("vcs", result.location.vcs, location)
-        break
-      case "form.created":
-        formUpdates.get(event.data.form.sessionID)?.set(event.data.form.id, event.data.form)
-        if (store.session.form[event.data.form.sessionID]?.some((form) => form.id === event.data.form.id)) break
-        setStore("session", "form", event.data.form.sessionID, [
-          ...(store.session.form[event.data.form.sessionID] ?? []),
-          event.data.form.sessionID === "global" ? { ...event.data.form, location } : event.data.form,
-        ])
         break
       case "shell.created":
         setStore("location", locationKey(location), (data) => ({
