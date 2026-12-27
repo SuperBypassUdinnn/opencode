@@ -3322,3 +3322,46 @@ const seedInlineMedia = Effect.fnUntraced(function* (db: Database.Interface["db"
     .pipe(Effect.orDie)
   return assistantID
 })
+
+it.effect("persists displayOnly on tool parts started with displayOnly true", () =>
+  Effect.gen(function* () {
+    const db = (yield* Database.Service).db
+    const bus = yield* Bus.Service
+    const store = yield* SessionStore.Service
+    const assistantMessageID = SessionMessage.ID.make("msg_display_only")
+    yield* db
+      .insert(ProjectTable)
+      .values({ id: Project.ID.global, worktree: AbsolutePath.make("/project"), sandboxes: [] })
+      .onConflictDoNothing()
+      .run()
+    yield* db
+      .insert(SessionTable)
+      .values({ id: sessionID, project_id: Project.ID.global, slug: "display-only", directory: "/project", version: "test" })
+      .run()
+    yield* bus.publish(SessionEvent.Step.Started, {
+      sessionID,
+      assistantMessageID,
+      agent: build,
+      model,
+      started: 1,
+    })
+    yield* bus.publish(SessionEvent.Tool.Input.Started, {
+      sessionID,
+      assistantMessageID,
+      id: "call_display",
+      name: "run_command",
+      displayOnly: true,
+    })
+    expect((yield* store.message(assistantMessageID))?.message).toMatchObject({
+      content: [
+        {
+          type: "tool",
+          id: "call_display",
+          name: "run_command",
+          displayOnly: true,
+          state: { status: "streaming" },
+        },
+      ],
+    })
+  }),
+)

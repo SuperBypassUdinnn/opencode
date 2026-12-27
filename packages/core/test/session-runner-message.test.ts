@@ -1933,4 +1933,38 @@ Earlier work
       ])
     },
   )
+
+  test("display-only tool parts never enter model context", () => {
+    const assistant = SessionMessage.Assistant.make({
+      id: id("assistant-display-only"),
+      type: "assistant",
+      agent: build,
+      model,
+      content: [
+        SessionMessage.AssistantText.make({ type: "text", text: "Running the external tool", time: { created } }),
+        SessionMessage.AssistantTool.make({
+          type: "tool",
+          id: "acp-call",
+          name: "run_command",
+          displayOnly: true,
+          state: SessionMessage.ToolStateCompleted.make({
+            status: "completed",
+            input: { CommandLine: "echo hi" },
+            content: [{ type: "text", text: "hi" }],
+          }),
+          time: { created, ran: created, completed: created },
+        }),
+      ],
+      finish: "stop",
+      time: { created, completed: created },
+    })
+
+    expect(toLLMMessages([assistant], model)).toEqual([
+      Message.make({
+        id: assistant.id,
+        role: "assistant",
+        content: [{ type: "text", text: "Running the external tool" }],
+      }),
+    ])
+  })
 })
