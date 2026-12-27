@@ -381,3 +381,109 @@ test("global-sentinel form is untouched by session-scoped store writes", async (
     probe.dispose()
   }
 })
+
+function emitLocationlessFormCreated(events: ReturnType<typeof createEventStream>, form: FormInfo) {
+  events.emit({
+    id: `evt_created_noloc_${form.id}`,
+    created: 10,
+    type: "form.created",
+    data: { form },
+  })
+}
+
+test("locationless form.created mounts FormPrompt in the session route", async () => {
+  const probe = await mountDataProbe()
+  try {
+    emitLocationlessFormCreated(probe.events, questionForm)
+    await wait(() => probe.data.session.form.list(fixtureSession.id)?.some((form) => form.id === questionForm.id) === true)
+    expect(probe.data.session.form.list(fixtureSession.id)?.map((form) => form.id)).toEqual([questionForm.id])
+    expect(probe.data.session.form.list(fixtureSession.id)?.[0]?.location).toBeUndefined()
+  } finally {
+    probe.dispose()
+  }
+
+  await using state = await tmpdir()
+  const replies: Array<{ method: string; pathname: string; body: unknown }> = []
+  const replySent = Promise.withResolvers<void>()
+  await using setup = await openSessionApp(state.path, {
+    onReply: async (url, request) => {
+      replies.push({ method: request.method, pathname: url.pathname, body: await request.json() })
+      replySent.resolve()
+      return new Response(null, { status: 204 })
+    },
+  })
+
+  emitLocationlessFormCreated(setup.events, questionForm)
+  await setup.waitForFrame((frame) => frame.includes(questionForm.title) && frame.includes("Staging"))
+  expect(setup.captureCharFrame()).toContain(questionForm.title)
+
+  setup.mockInput.pressEnter()
+  await replySent.promise
+  await setup.waitForFrame((frame) => !frame.includes(questionForm.title))
+  expect(replies).toEqual([
+    {
+      method: "POST",
+      pathname: `/api/session/${fixtureSession.id}/form/${questionForm.id}/reply`,
+      body: { answer: { target: "staging" } },
+    },
+  ])
+})
+
+test("locationless reply and cancel settle the form", async () => {
+  const probe = await mountDataProbe()
+  try {
+    emitLocationlessFormCreated(probe.events, questionForm)
+    await wait(() => probe.data.session.form.list(fixtureSession.id)?.some((form) => form.id === questionForm.id) === true)
+    probe.events.emit({
+      id: "evt_replied_noloc_frm_1",
+      created: 15,
+      type: "form.replied",
+      data: { sessionID: fixtureSession.id, id: questionForm.id, answer: { target: "staging" } },
+    })
+    await wait(() => probe.data.session.form.list(fixtureSession.id)?.length === 0)
+
+    emitLocationlessFormCreated(probe.events, externalForm)
+    await wait(() => probe.data.session.form.list(fixtureSession.id)?.some((form) => form.id === externalForm.id) === true)
+    probe.events.emit({
+      id: "evt_cancelled_noloc_frm_ext",
+      created: 20,
+      type: "form.cancelled",
+      data: { sessionID: fixtureSession.id, id: externalForm.id },
+    })
+    await wait(() => probe.data.session.form.list(fixtureSession.id)?.length === 0)
+  } finally {
+    probe.dispose()
+  }
+
+  await using state = await tmpdir()
+  await using setup = await openSessionApp(state.path)
+
+  emitLocationlessFormCreated(setup.events, questionForm)
+  await setup.waitForFrame((frame) => frame.includes(questionForm.title) && frame.includes("Staging"))
+  setup.events.emit({
+    id: "evt_cancelled_noloc_frm_1",
+    created: 25,
+    type: "form.cancelled",
+    data: { sessionID: fixtureSession.id, id: questionForm.id },
+  })
+  await setup.waitForFrame((frame) => !frame.includes(questionForm.title))
+  expect(setup.captureCharFrame()).toContain(fixtureSession.title)
+})
+
+test("locationless global form lands on the default location", async () => {
+  const globalForm: FormInfo = {
+    id: "frm_global_noloc",
+    sessionID: "global",
+    title: "Locationless global MCP elicitation",
+    fields: [{ key: "choice", type: "boolean" }],
+  }
+  const probe = await mountDataProbe()
+  try {
+    emitLocationlessFormCreated(probe.events, globalForm)
+    await wait(() => probe.data.session.form.list("global", fixtureLocation)?.[0]?.id === globalForm.id)
+    expect(probe.data.session.form.list("global", fixtureLocation)?.map((form) => form.id)).toEqual([globalForm.id])
+    expect(probe.data.session.form.list("global", { directory: "/other" })).toEqual([])
+  } finally {
+    probe.dispose()
+  }
+})
