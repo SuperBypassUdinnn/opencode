@@ -38,6 +38,7 @@ import { aiClient } from "../../effect/app-node-platform.js"
 import { StepFailedError } from "../error.js"
 import { SessionRunnerRetry } from "./retry.js"
 import { SessionStep } from "./step.js"
+import { SessionToolParts } from "../tool-parts.js"
 import { PersistentPty } from "../../persistent-pty/index.js"
 import { ToolOutput } from "../../tool-output.js"
 import { Plugin } from "../../plugin.js"
@@ -633,6 +634,7 @@ export const node = makeLocationNode({
     ServerHandoff.node,
     CodeModeRepl.node,
     ToolOutput.node,
+    SessionToolParts.node,
     Database.node,
   ],
 })

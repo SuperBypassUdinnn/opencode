@@ -14,6 +14,7 @@ import { SessionMessage } from "../message.js"
 import { SessionModelRequest } from "../model-request.js"
 import { SessionSchema } from "../schema.js"
 import { legacyNames, toSessionError } from "../to-session-error.js"
+import { SessionToolParts } from "../tool-parts.js"
 import { SessionUsage } from "../usage.js"
 import { SessionRunnerModel } from "./model.js"
 import { createStreamEventPublisher } from "./publish-stream-event.js"
@@ -78,6 +79,7 @@ export const make = Effect.gen(function* () {
   const llm = yield* AI.Service
   const snapshots = yield* Snapshot.Service
   const toolOutput = yield* ToolOutput.Service
+  const toolParts = yield* SessionToolParts.Service
 
   const attempt = Effect.fn("SessionStep.attempt")(function* (input: Input) {
     // The start snapshot only has to exist before local tools run, which cannot happen before Step.Started,
@@ -104,6 +106,13 @@ export const make = Effect.gen(function* () {
       metadataKey,
       pendingSnapshot: Fiber.join(pendingStartSnapshot),
       started,
+    })
+    // Host APIs publish display-only tool parts onto this attempt's assistant
+    // message while it runs; the registration ends with the attempt scope, so
+    // a late call fails instead of attaching to a settled message.
+    yield* toolParts.register(input.sessionID, {
+      assistantMessageID: input.assistantMessageID,
+      displayTool: publisher.displayTool,
     })
     let endsTurn = false
     const toolRuns: Array<{
@@ -371,6 +380,12 @@ export const make = Effect.gen(function* () {
           const missing = yield* publisher.failUnsettledTools(RESULT_MISSING, "hosted")
           if (missing && !llmError && !recorded.finish) yield* publisher.failAssistant(RESULT_MISSING)
           yield* publisher.failIncompleteTools()
+          // A display-only part left open by its host channel settles with the
+          // step instead of staying running in the transcript forever.
+          yield* publisher.failUnsettledDisplayTools({
+            type: "aborted",
+            message: "Tool call ended without a terminal update",
+          })
         }
 
         const record = publisher.record()
