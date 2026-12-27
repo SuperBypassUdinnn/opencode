@@ -23,8 +23,8 @@ describe("PluginHost session.toolPart", () => {
       // No active step: Effect surface fails with NoActiveStep.
       const idle = yield* ctx.session.toolPart
         .start({ sessionID, id: "call_idle", name: "run_command" })
-        .pipe(Effect.catchTag("SessionToolPart.NoActiveStep", () => Effect.succeed("no-active-step" as const)))
-      expect(idle).toBe("no-active-step")
+        .pipe(Effect.catch((error) => Effect.succeed("_tag" in error ? error._tag : undefined)))
+      expect(idle).toBe("SessionToolPart.NoActiveStep")
 
       // Cross-location resolution is code-identical to sessionForms and is
       // exercised live in Phase 2b; here we register directly on this location.

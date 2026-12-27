@@ -1941,7 +1941,7 @@ Earlier work
       agent: build,
       model,
       content: [
-        SessionMessage.AssistantText.make({ type: "text", text: "Running the external tool", time: { created } }),
+        SessionMessage.AssistantText.make({ type: "text", text: "Running the external tool" }),
         SessionMessage.AssistantTool.make({
           type: "tool",
           id: "acp-call",
