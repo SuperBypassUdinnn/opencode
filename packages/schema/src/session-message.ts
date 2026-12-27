@@ -177,6 +177,8 @@ export const AssistantTool = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
   executed: Schema.Boolean.pipe(optional),
+  /** Display-only tool part, shown in transcripts but never sent back to the model. */
+  displayOnly: Schema.Boolean.pipe(optional),
   native: Native.pipe(optional),
   state: ToolState,
   time: Schema.Struct({

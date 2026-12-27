@@ -23,18 +23,20 @@ import { Tool } from "@opencode/core/tool"
 import { Permission } from "@opencode/core/permission"
 import { QuestionTool } from "@opencode/core/tool/plugin/question"
 import { ToolOutput } from "@opencode/core/tool-output"
+import { SessionToolParts } from "@opencode/core/session/tool-parts"
 import { Money } from "@opencode/schema/money"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { asc, eq } from "drizzle-orm"
-import { Cause, Deferred, Duration, Effect, Exit, Fiber, Layer, Option } from "effect"
+import { Cause, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Stream } from "effect"
 import { testEffect } from "./lib/effect"
 import { languageModel } from "../../ai/test/lib/model"
 
 const it = testEffect(
   Layer.merge(
-    AppNodeBuilder.build(LayerNode.group([Database.node, Bus.node, SessionProjector.node, ToolOutput.node]), [
-      Bus.node.replace(Bus.configured({ persist: true })),
-    ]),
+    AppNodeBuilder.build(
+      LayerNode.group([Database.node, Bus.node, SessionProjector.node, ToolOutput.node, SessionToolParts.node]),
+      [Bus.node.replace(Bus.configured({ persist: true }))],
+    ),
     TestLLM.layer(),
   ),
 )
@@ -1008,5 +1010,103 @@ it.effect("returns Outcome.EmptyResponse for a stop response without visible tex
         ),
       ),
     ).toMatchObject({ _tag: "Completed", needsContinuation: false })
+  }),
+)
+
+it.effect("registers display-only tool parts for the active step and settles without continuation", () =>
+  Effect.gen(function* () {
+    const db = (yield* Database.Service).db
+    const llm = yield* TestLLM.Test
+    const toolParts = yield* SessionToolParts.Service
+    const sessionID = Session.ID.create()
+    const assistantMessageID = SessionMessage.ID.create()
+    const steps = yield* SessionStep.make.pipe(
+      Effect.provide(
+        Layer.mock(Snapshot.Service)({
+          capture: () => Effect.succeed(undefined),
+          files: () => Effect.succeed([]),
+        }),
+      ),
+    )
+    yield* db
+      .insert(ProjectTable)
+      .values({ id: Project.ID.global, worktree: AbsolutePath.make("/project"), sandboxes: [] })
+      .onConflictDoNothing()
+      .run()
+    yield* db
+      .insert(SessionTable)
+      .values({ id: sessionID, project_id: Project.ID.global, slug: "step-display", directory: "/project", version: "test" })
+      .run()
+    const model = SessionRunnerModel.resolved(
+      languageModel({
+        id: "test-model",
+        provider: "test",
+        api: ChatCompletions.with({ baseURL: "https://example.test/v1" }),
+      }),
+      {
+        capabilities: { tools: true, input: ["text"], output: ["text"] },
+        limit: { context: 100_000, output: 1_000 },
+        cost: [],
+      },
+    )
+    const startedStream = yield* Deferred.make<void>()
+    const releaseStream = yield* Deferred.make<void>()
+    yield* llm.push(
+      Stream.concat(
+        Stream.fromEffect(
+          Deferred.succeed(startedStream, undefined).pipe(Effect.andThen(Deferred.await(releaseStream))),
+        ).pipe(Stream.flatMap(() => Stream.empty)),
+        Stream.fromIterable(
+          TestLLM.stop(
+            StreamEvent.textStart({ id: "t" }),
+            StreamEvent.textDelta({ id: "t", text: "done" }),
+            StreamEvent.textEnd({ id: "t" }),
+          ),
+        ),
+      ),
+    )
+    const fiber = yield* steps
+      .attempt({
+        isLocationClosed: () => false,
+        sessionID,
+        assistantMessageID,
+        agent: Agent.defaultID,
+        model,
+        prepared: {
+          retry: () => Effect.void,
+          request: ai.request({ model: model.model, prompt: "hello" }),
+          options: {},
+          executeTool: () => Effect.die("no tools"),
+        },
+        retry: () => Effect.succeed({ retry: false }),
+        recoverContinuation: true,
+        recoverOverflow: Effect.succeed(false),
+        recoverSignature: Effect.succeed(false),
+      })
+      .pipe(Effect.forkChild)
+
+    yield* Deferred.await(startedStream)
+    const registration = yield* toolParts.active(sessionID)
+    expect(yield* registration.displayTool.start({ id: "call_acp", name: "run_command", input: { cmd: "echo hi" } })).toBe(
+      true,
+    )
+    expect(yield* registration.displayTool.complete({ id: "call_acp", output: "hi" })).toBe(true)
+    yield* Deferred.succeed(releaseStream, undefined)
+
+    const outcome = yield* Fiber.join(fiber)
+    expect(outcome).toMatchObject({ _tag: "Completed", needsContinuation: false })
+
+    const events = yield* db
+      .select({ type: EventTable.type, data: EventTable.data })
+      .from(EventTable)
+      .where(eq(EventTable.aggregate_id, sessionID))
+      .all()
+      .pipe(Effect.orDie)
+    const success = events.find((event) => event.type === "session.tool.success.2")
+    expect(success?.data).toMatchObject({
+      id: "call_acp",
+      executed: false,
+      content: [{ type: "text", text: "hi" }],
+    })
   }),
 )

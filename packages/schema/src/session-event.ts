@@ -496,6 +496,8 @@ export namespace Tool {
       schema: {
         ...ToolBase,
         name: Schema.String,
+        /** Created by a host API for transcript display only; excluded from model history. */
+        displayOnly: Schema.Boolean.pipe(optional),
       },
     })
     export type Started = typeof Started.Type

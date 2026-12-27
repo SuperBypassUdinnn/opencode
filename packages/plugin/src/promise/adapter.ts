@@ -745,6 +745,14 @@ export function fromPromise(plugin: Plugin) {
               reply: adaptApiMethod(SessionEndpoints["session.form.reply"], host.session.form.reply),
               cancel: adaptApiMethod(SessionEndpoints["session.form.cancel"], host.session.form.cancel),
             },
+            // Display-only tool parts have no HTTP endpoint: the host API is
+            // the only surface, so the methods wrap the host effects directly.
+            // Typed failures (for example, no active step) resolve to false.
+            toolPart: {
+              start: (input) => run(host.session.toolPart.start(input).pipe(Effect.orElseSucceed(() => false))),
+              complete: (input) => run(host.session.toolPart.complete(input).pipe(Effect.orElseSucceed(() => false))),
+              fail: (input) => run(host.session.toolPart.fail(input).pipe(Effect.orElseSucceed(() => false))),
+            },
             instructions: {
               entry: {
                 list: adaptApiMethod(

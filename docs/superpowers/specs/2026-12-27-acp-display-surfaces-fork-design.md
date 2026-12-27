@@ -1,6 +1,6 @@
 # ACP Display Surfaces in the Fork — Design Spec
 
-Status: Phase 1 delivered; Phase 2 pending
+Status: Phase 1 delivered; Phase 2a delivered; Phase 2b pending
 Date: 2026-12-27
 Repository: personal fork `opencode` (branch `dev`; fork-only strategy, no upstream PRs from this work)
 Origin: re-evaluation of the parked ask_question workstream plus native tool display, now enabled by fork-local core changes. Contract sources: upstream issues anomalyco/opencode #73708 (Plugin API for display-only tool parts from external agent runtimes) and #70022 (metadata on provider-executed tool results, so ACP agents can show edit/write diff views) — both filed by the owner. Implementation baseline: the owner's proof-of-concept patch `~/.local/state/opencode-work/acp-tool-parts/core-route3.patch` (2026-12-18, 760 lines), whose architecture this spec adopts.
@@ -109,6 +109,14 @@ Adopted verbatim from #73708's required behavior, with the API shape the plugin 
 ### 4.4 Tests and verification
 
 Port the PoC's core tests and adapt to current core: plugin host fixture (`toolPart` present and location-resolved), session-runner tool events (display-only start/complete/fail publish canonical events with the marker), `toLLMMessages` exclusion, duplicate/real tool-id refusal, step settlement sweep, `needsContinuation` unaffected. Run from `packages/core` (`bun test`) plus `bun run check` at the root. E2E co-evolution: the engine-level proof is a live, owner-driven check in phase 2b (native mode engaged); unit coverage pins the contract hermetically.
+
+Acceptance note (2026-12-27, branch `acp-tool-parts`):
+
+- Hermetic contract tests green: `packages/schema/test/session-display-only.test.ts` (2 pass), `packages/core/test/session-tool-parts.test.ts` (3 pass), `packages/core/test/session-runner-tool-events.test.ts` (32 pass), `packages/core/test/session-step.test.ts`, `packages/core/test/session-step-duplicate-tool-id.test.ts`, `packages/core/test/session-runner-message.test.ts`, `packages/core/test/session-projector.test.ts` (126 pass across the 4 Wave 3 files), `packages/plugin/test/host.test.ts` (19 pass), `packages/core/test/plugin/` (903 pass including `tool-part-host.test.ts`).
+- Full `packages/core` sweep (`--mem 3G` after the 1G default cap hit exit 137): zero `ToolParts` or missing-node failures; 6 timeouts in `test/session-shell.test.ts` are a pre-existing `SHELL=/bin/fish` environment mismatch (POSIX `while [ ... ]` syntax in the test's `launch()` helper).
+- Root `bun run check`: 35/35 tasks, exit 0.
+- `packages/core` and `packages/plugin` typecheck: clean (0 errors).
+- Engine-level live proof (native mode engaged with agy) is deferred to Phase 2b per this spec.
 
 ## 5. Phase 2b — diff metadata from the plugin (#70022)
 

@@ -251,6 +251,7 @@ export async function session(snapshots: "on" | "off", ttft: number) {
   const { SessionRunnerModel } = await import("../src/session/runner/model")
   const { SessionStep } = await import("../src/session/runner/step")
   const { SessionTable } = await import("../src/session/sql")
+  const { SessionToolParts } = await import("../src/session/tool-parts")
   const { ToolOutput } = await import("../src/tool-output")
 
   const model = SessionRunnerModel.resolved(
@@ -332,9 +333,10 @@ export async function session(snapshots: "on" | "off", ttft: number) {
       Effect.provide(layer),
       Effect.provide(
         Layer.merge(
-          AppNodeBuilder.build(LayerNode.group([Database.node, Bus.node, SessionProjector.node, ToolOutput.node]), [
-            Bus.node.replace(Bus.configured({ persist: true })),
-          ]),
+          AppNodeBuilder.build(
+            LayerNode.group([Database.node, Bus.node, SessionProjector.node, ToolOutput.node, SessionToolParts.node]),
+            [Bus.node.replace(Bus.configured({ persist: true }))],
+          ),
           TestLLM.layer(),
         ),
       ),
