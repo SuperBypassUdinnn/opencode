@@ -48,15 +48,15 @@
 - Consumes: existing `AcpToolCallObservation` / synthesizer `tool_call` handling.
 - Produces (exact): content chunk type `Array<{ type?: string; text?: string; path?: string; oldText?: string; newText?: string }>`; synthesizer observations of a `tool_call` whose content contains `{ type: "diff", path, oldText, newText }` deliver the same fields to the gateway.
 
-- [ ] **Step 1: Write the failing test** — in `synthesizer.test.ts`, feed a `tool_call` update whose `content` array contains a `{ type: "diff", path: "src/a.ts", oldText: "old\n", newText: "new\n" }` chunk to a gateway stub; assert the stub's observation content includes the chunk with `path`, `oldText`, `newText` intact (the existing `{ type, text }` mapping drops them today).
+- [x] **Step 1: Write the failing test** — in `synthesizer.test.ts`, feed a `tool_call` update whose `content` array contains a `{ type: "diff", path: "src/a.ts", oldText: "old\n", newText: "new\n" }` chunk to a gateway stub; assert the stub's observation content includes the chunk with `path`, `oldText`, `newText` intact (the existing `{ type, text }` mapping drops them today).
 
-- [ ] **Step 2: Run to verify it fails** — `test-gate -- ./node_modules/.bin/vitest run src/plugin/acp/synthesizer.test.ts`; expected FAIL (fields dropped).
+- [x] **Step 2: Run to verify it fails** — `test-gate -- ./node_modules/.bin/vitest run src/plugin/acp/synthesizer.test.ts`; expected FAIL (fields dropped).
 
-- [ ] **Step 3: Implement** — widen the chunk type in `ports.ts`; in the synthesizer's `contentChunks` mapping, spread `path`/`oldText`/`newText` when present on the source chunk.
+- [x] **Step 3: Implement** — widen the chunk type in `ports.ts`; in the synthesizer's `contentChunks` mapping, spread `path`/`oldText`/`newText` when present on the source chunk.
 
-- [ ] **Step 4: Run to verify it passes** — same command; expected PASS (all existing tests green).
+- [x] **Step 4: Run to verify it passes** — same command; expected PASS (all existing tests green).
 
-- [ ] **Step 5: Commit** — `feat(acp): carry agy diff content blocks on tool observations`
+- [x] **Step 5: Commit** — `feat(acp): carry agy diff content blocks on tool observations`
 
 ### Task 2: Patch builder in tool-display
 
@@ -74,15 +74,15 @@ Patch construction (whole-file single hunk, no diff library):
 - Lines split on `\n`; a single trailing newline does not produce an empty final line.
 - `additions` = count of `+` body lines; `deletions` = count of `-` body lines (header lines excluded from both).
 
-- [ ] **Step 1: Write the failing tests** — in `tool-display.test.ts`, all with concrete inputs asserting the full patch string plus counts: (a) modified file, `oldText: "alpha\nbeta\n"`, `newText: "alpha\ngamma\ndelta\n"`, path `src/a.ts` → patch equals `--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,2 +1,3 @@\n-alpha\n-beta\n+alpha\n+gamma\n+delta\n` (trailing newline optional but consistent), `type: "update"`, `additions: 3`, `deletions: 2`; (b) added file (`oldText` absent, `newText: "one\n"`, path `src/b.ts`) → `--- /dev/null\n+++ b/src/b.ts\n@@ -0,0 +1,1 @@\n+one`, `type: "add"`, `additions: 1`, `deletions: 0`; (c) no diff block, and a path-less diff block, each return `undefined`; (d) two diff blocks produce two entries in content order.
+- [x] **Step 1: Write the failing tests** — in `tool-display.test.ts`, all with concrete inputs asserting the full patch string plus counts: (a) modified file, `oldText: "alpha\nbeta\n"`, `newText: "alpha\ngamma\ndelta\n"`, path `src/a.ts` → patch equals `--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,2 +1,3 @@\n-alpha\n-beta\n+alpha\n+gamma\n+delta\n` (trailing newline optional but consistent), `type: "update"`, `additions: 3`, `deletions: 2`; (b) added file (`oldText` absent, `newText: "one\n"`, path `src/b.ts`) → `--- /dev/null\n+++ b/src/b.ts\n@@ -0,0 +1,1 @@\n+one`, `type: "add"`, `additions: 1`, `deletions: 0`; (c) no diff block, and a path-less diff block, each return `undefined`; (d) two diff blocks produce two entries in content order.
 
-- [ ] **Step 2: Run to verify they fail** — `test-gate -- ./node_modules/.bin/vitest run src/plugin/acp/tool-display.test.ts`; expected FAIL (`buildDiffMetadata` missing).
+- [x] **Step 2: Run to verify they fail** — `test-gate -- ./node_modules/.bin/vitest run src/plugin/acp/tool-display.test.ts`; expected FAIL (`buildDiffMetadata` missing).
 
-- [ ] **Step 3: Implement** `buildDiffMetadata` per the construction rules above (pure function; reads only `observation.content` diff chunks).
+- [x] **Step 3: Implement** `buildDiffMetadata` per the construction rules above (pure function; reads only `observation.content` diff chunks).
 
-- [ ] **Step 4: Run to verify they pass** — same command; expected PASS.
+- [x] **Step 4: Run to verify they pass** — same command; expected PASS.
 
-- [ ] **Step 5: Commit** — `feat(acp): build tui patch metadata from agy diff blocks`
+- [x] **Step 5: Commit** — `feat(acp): build tui patch metadata from agy diff blocks`
 
 ### Task 3: Gateway attaches metadata on complete
 
@@ -94,15 +94,15 @@ Patch construction (whole-file single hunk, no diff library):
 - Consumes: Task 2's `buildDiffMetadata`; the existing `reflect()` status dispatch.
 - Produces: for a `completed` observation of a `diff: true` tool (`mapToolForDisplay(observation.name ?? observation.title ?? "tool").diff === true`) with usable diff blocks, `complete` is called with `metadata: buildDiffMetadata(observation)`; all other completed calls (and diff tools with no usable blocks) call `complete` without `metadata`.
 
-- [ ] **Step 1: Write the failing tests** — in `opencode-tool-part-gateway.test.ts`: (a) completed `edit_file` observation with a diff block asserts the mocked `complete` received `metadata.files[0]` matching `{ type: "update", relativePath: "src/a.ts", filePath: "src/a.ts", patch: <contains "@@" and "+new">, additions: 1, deletions: 1 }`; (b) completed `edit_file` without diff blocks asserts `complete` received no `metadata` key; (c) completed non-diff tool (e.g. `run_command`) with a stray diff block asserts no `metadata`; (d) existing narration-fallback tests remain green (host returning `false` still resolves `false`).
+- [x] **Step 1: Write the failing tests** — in `opencode-tool-part-gateway.test.ts`: (a) completed `edit_file` observation with a diff block asserts the mocked `complete` received `metadata.files[0]` matching `{ type: "update", relativePath: "src/a.ts", filePath: "src/a.ts", patch: <contains "@@" and "+new">, additions: 1, deletions: 1 }`; (b) completed `edit_file` without diff blocks asserts `complete` received no `metadata` key; (c) completed non-diff tool (e.g. `run_command`) with a stray diff block asserts no `metadata`; (d) existing narration-fallback tests remain green (host returning `false` still resolves `false`).
 
-- [ ] **Step 2: Run to verify they fail** — `test-gate -- ./node_modules/.bin/vitest run src/plugin/acp/host/opencode-tool-part-gateway.test.ts`; expected FAIL (no metadata passed).
+- [x] **Step 2: Run to verify they fail** — `test-gate -- ./node_modules/.bin/vitest run src/plugin/acp/host/opencode-tool-part-gateway.test.ts`; expected FAIL (no metadata passed).
 
-- [ ] **Step 3: Implement** — in `reflect()`'s `COMPLETED_STATUS` branch, compute `const metadata = spec.diff ? buildDiffMetadata(observation) : undefined` and pass `...(metadata !== undefined ? { metadata } : {})` to `toolPart.complete`.
+- [x] **Step 3: Implement** — in `reflect()`'s `COMPLETED_STATUS` branch, compute `const metadata = spec.diff ? buildDiffMetadata(observation) : undefined` and pass `...(metadata !== undefined ? { metadata } : {})` to `toolPart.complete`.
 
-- [ ] **Step 4: Run to verify they pass** — same command; expected PASS.
+- [x] **Step 4: Run to verify they pass** — same command; expected PASS.
 
-- [ ] **Step 5: Commit** — `feat(acp): attach edit diff metadata to completed tool parts`
+- [x] **Step 5: Commit** — `feat(acp): attach edit diff metadata to completed tool parts`
 
 ### Task 4: Docs + full verification
 
@@ -110,10 +110,10 @@ Patch construction (whole-file single hunk, no diff library):
 - Modify: `docs/ARCHITECTURE.md` (tool display / native parts section)
 - Modify: `docs/ACP-AGENTS-OVERLAY.md` (mapping bullet)
 
-- [ ] **Step 1: Docs** — one short paragraph in `ARCHITECTURE.md` (near the native tool-part description): for edit-family tools the gateway builds `metadata.files[]` (`type`/`relativePath`/`filePath`/`patch`/`additions`/`deletions`) from agy's `{ type: "diff", path, oldText?, newText? }` content blocks as a whole-file single-hunk unified diff, and completes without metadata when agy sends no diff (nothing fabricated). One sentence in the overlay bullet. Both in formal technical English.
+- [x] **Step 1: Docs** — one short paragraph in `ARCHITECTURE.md` (near the native tool-part description): for edit-family tools the gateway builds `metadata.files[]` (`type`/`relativePath`/`filePath`/`patch`/`additions`/`deletions`) from agy's `{ type: "diff", path, oldText?, newText? }` content blocks as a whole-file single-hunk unified diff, and completes without metadata when agy sends no diff (nothing fabricated). One sentence in the overlay bullet. Both in formal technical English.
 
-- [ ] **Step 2: Full pipeline** — `lowprio -- python3 scripts/verify_pipeline.py`; expected PASS (typecheck, knip, doc drift, npm test).
+- [x] **Step 2: Full pipeline** — `lowprio -- python3 scripts/verify_pipeline.py`; expected PASS (typecheck, knip, doc drift, npm test).
 
-- [ ] **Step 3: Commit** — `docs(acp): document edit diff metadata for native tool parts`
+- [x] **Step 3: Commit** — `docs(acp): document edit diff metadata for native tool parts`
 
-- [ ] **Step 4: Live acceptance is owner-driven and NOT PERFORMED here** — record in the final report: doctor must show native display mode engaged, an agy edit must produce a tool part whose metadata carries `files[].patch` and render the split diff in the dev TUI (requires fork Phase 2a landed + a rebuilt plugin dist + a live agy edit turn). Per spec 5.3: deterministic observables only; `NOT PERFORMED` with the exact blocker until that run happens. Push/PR/merge waits for the owner instruction.
+- [x] **Step 4: Live acceptance is owner-driven and NOT PERFORMED here** — record in the final report: doctor must show native display mode engaged, an agy edit must produce a tool part whose metadata carries `files[].patch` and render the split diff in the dev TUI (requires fork Phase 2a landed + a rebuilt plugin dist + a live agy edit turn). Per spec 5.3: deterministic observables only; `NOT PERFORMED` with the exact blocker until that run happens. Push/PR/merge waits for the owner instruction.
