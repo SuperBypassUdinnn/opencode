@@ -323,6 +323,7 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent): Effe
           type: "tool",
           id: event.data.id,
           name: event.data.name,
+          ...(event.data.displayOnly === true ? { displayOnly: true } : {}),
           time: { created },
           state: SessionMessage.ToolStateStreaming.make({ status: "streaming", input: "" }),
         }),
