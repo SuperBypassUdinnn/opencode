@@ -260,4 +260,57 @@ export type SessionDomain = Pick<
 > &
   Pick<ExperimentalSessionApi, "wait" | "instructions"> & {
     readonly hook: ModelHooks<SessionHooks>
+    readonly toolPart: SessionToolPartApi
   }
+
+/** Starts a display-only tool part on the session's active model step. */
+export interface SessionToolPartStart {
+  readonly sessionID: Session.ID
+  /** The caller's tool call id; becomes the tool part id and dedupe key. */
+  readonly id: string
+  /** Tool name shown by clients; unknown names render as a generic tool. */
+  readonly name: string
+  /** Tool arguments shown in the part. Values must be JSON. */
+  readonly input?: Record<string, unknown>
+}
+
+/** Completes a display-only tool part started earlier with the same id. */
+export interface SessionToolPartComplete {
+  readonly sessionID: Session.ID
+  readonly id: string
+  /** Output text shown in the part; empty output is recorded as no output. */
+  readonly output?: string
+  /** Terminal metadata shown by clients. Values must be JSON. */
+  readonly metadata?: Readonly<Record<string, unknown>>
+}
+
+/** Fails a display-only tool part started earlier with the same id. */
+export interface SessionToolPartFail {
+  readonly sessionID: Session.ID
+  readonly id: string
+  readonly message: string
+}
+
+/**
+ * Failure of a tool-part call. `_tag` is `"SessionToolPart.NoActiveStep"`
+ * when the session has no model step running, so there is no assistant message
+ * to attach the part to; a tool part can only be published while a step is
+ * writing its message.
+ */
+export interface SessionToolPartError {
+  readonly message: string
+}
+
+/**
+ * Publishes transcript-only tool parts for tools another channel executes.
+ * Parts created here are displayed like any tool part but never sent back to
+ * the model, and every method is idempotent per tool id: a repeated start
+ * recognizes the open part and a terminal call after settlement is ignored.
+ * Each method resolves whether the host applied the update; typed host
+ * failures (for example, no active step) also resolve `false`.
+ */
+export interface SessionToolPartApi {
+  readonly start: (input: SessionToolPartStart) => Promise<boolean>
+  readonly complete: (input: SessionToolPartComplete) => Promise<boolean>
+  readonly fail: (input: SessionToolPartFail) => Promise<boolean>
+}
