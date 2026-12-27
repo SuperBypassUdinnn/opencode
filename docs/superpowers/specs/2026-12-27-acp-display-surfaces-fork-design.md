@@ -1,6 +1,6 @@
 # ACP Display Surfaces in the Fork — Design Spec
 
-Status: draft for review
+Status: Phase 1 delivered; Phase 2 pending
 Date: 2026-12-27
 Repository: personal fork `opencode` (branch `dev`; fork-only strategy, no upstream PRs from this work)
 Origin: re-evaluation of the parked ask_question workstream plus native tool display, now enabled by fork-local core changes. Contract sources: upstream issues anomalyco/opencode #73708 (Plugin API for display-only tool parts from external agent runtimes) and #70022 (metadata on provider-executed tool results, so ACP agents can show edit/write diff views) — both filed by the owner. Implementation baseline: the owner's proof-of-concept patch `~/.local/state/opencode-work/acp-tool-parts/core-route3.patch` (2026-12-18, 760 lines), whose architecture this spec adopts.
@@ -63,6 +63,10 @@ Hermetic TUI test following the `tui-tests` skill and the existing form parity p
 ### 3.5 Acceptance
 
 The reproduction ladder passes end-to-end (owner-verified live), and the hermetic regression test is green. If live verification is impossible, `NOT PERFORMED` is recorded with the exact blocker and the phase does not claim PASS.
+
+Delivered 2026-12-27. Root cause found by the live ladder: the plugin's `form.create` path publishes `form.created` / `form.replied` / `form.cancelled` without a `location` envelope field, and the client dispatcher dropped every locationless event (except catalog events) before the form handlers. Fix in `packages/client/src/solid/data.ts`: all three `form.*` events are applied regardless of `event.location`; session-owned forms are stored verbatim and a locationless `global` form falls back to `defaultLocation()`. Hermetic regression tests in `packages/tui/test/session-form.test.tsx` (8 pass, including locationless variants). Owner-verified live: form mounts, tab-away/return preserves it, reply flows back to agy, decline cancels cleanly, and restart catch-up surfaces a pending form.
+
+Follow-up from live acceptance, fixed in the plugin mapping (`opencode-antigravity-acp`): agy sends the free-text companion as a separate `<key>_other` property, which created a separate "Other" tab and locked left/right navigation in the text field. `mapElicitationSchema` now folds `<key>_other` into the options field as `custom: true` (inline last row on the same question) and `mapFormAnswer` routes custom text back to `<key>_other`; owner-verified live on single-select and the SSE reply payloads. Per-option descriptions are not available from agy 1.6.4's `ask_question` schema (options are plain strings), so none are shown; the TUI already renders `Option.description` if a future schema provides it.
 
 ## 4. Phase 2a — `session.toolPart` host API (#73708)
 
