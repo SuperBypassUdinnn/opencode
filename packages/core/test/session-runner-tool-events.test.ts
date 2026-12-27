@@ -793,3 +793,84 @@ test("content-filter failure explains the refusal when the provider gives a reas
     },
   })
 })
+
+test("display tool start publishes a display-only running part and never asks for continuation", async () => {
+  const { published, publisher } = capture()
+  const applied = await Effect.runPromise(
+    publisher.displayTool.start({ id: "call_acp", name: "run_command", input: { CommandLine: "echo hi" } }),
+  )
+  expect(applied).toBe(true)
+  expect(published.find((event) => event.type === "session.tool.input.started.1")?.data).toMatchObject({
+    id: "call_acp",
+    name: "run_command",
+    displayOnly: true,
+  })
+  expect(published.find((event) => event.type === "session.tool.called.1")?.data).toMatchObject({
+    id: "call_acp",
+    input: { CommandLine: "echo hi" },
+    executed: false,
+  })
+  // A repeated start recognizes the open part instead of duplicating events.
+  expect(published.filter((event) => event.type === "session.tool.input.started.1")).toHaveLength(1)
+  expect(await Effect.runPromise(publisher.displayTool.start({ id: "call_acp", name: "run_command" }))).toBe(true)
+  expect(published.filter((event) => event.type === "session.tool.input.started.1")).toHaveLength(1)
+  expect(publisher.record().needsContinuation).toBe(false)
+})
+
+test("display tool completion settles once and ignores repeated terminal updates", async () => {
+  const { published, publisher } = capture()
+  await Effect.runPromise(publisher.displayTool.start({ id: "call_acp", name: "run_command" }))
+  expect(await Effect.runPromise(publisher.displayTool.complete({ id: "call_acp", output: "hi" }))).toBe(true)
+  expect(published.find((event) => event.type === "session.tool.success.2")?.data).toMatchObject({
+    id: "call_acp",
+    content: [{ type: "text", text: "hi" }],
+    executed: false,
+  })
+  expect(await Effect.runPromise(publisher.displayTool.complete({ id: "call_acp", output: "hi again" }))).toBe(false)
+  expect(published.filter((event) => event.type === "session.tool.success.2")).toHaveLength(1)
+  expect(await Effect.runPromise(publisher.displayTool.start({ id: "call_acp", name: "run_command" }))).toBe(true)
+  expect(published.filter((event) => event.type === "session.tool.input.started.1")).toHaveLength(1)
+})
+
+test("display tool failure publishes the error and an empty output records no output", async () => {
+  const { published, publisher } = capture()
+  await Effect.runPromise(publisher.displayTool.start({ id: "call_acp", name: "run_command" }))
+  await Effect.runPromise(publisher.displayTool.complete({ id: "call_acp" }))
+  expect(published.find((event) => event.type === "session.tool.success.2")?.data).toMatchObject({
+    content: [{ type: "text", text: "(no output)" }],
+  })
+
+  const failed = capture()
+  await Effect.runPromise(failed.publisher.displayTool.start({ id: "call_acp", name: "run_command" }))
+  await Effect.runPromise(failed.publisher.displayTool.fail({ id: "call_acp", message: "Command not found" }))
+  expect(failed.published.find((event) => event.type === "session.tool.failed.2")?.data).toMatchObject({
+    id: "call_acp",
+    error: { type: "tool.execution", message: "Command not found" },
+    executed: false,
+  })
+})
+
+test("a display tool id colliding with a provider tool call is refused", async () => {
+  const { published, publisher } = capture()
+  await Effect.runPromise(publisher.publish(StreamEvent.toolInputStart({ id: "call_shared", name: "read" })))
+  expect(await Effect.runPromise(publisher.displayTool.start({ id: "call_shared", name: "run_command" }))).toBe(false)
+  expect(published.find((event) => event.type === "session.tool.input.started.1")?.data).toMatchObject({
+    id: "call_shared",
+    name: "read",
+  })
+  expect(published.filter((event) => event.type === "session.tool.input.started.1")).toHaveLength(1)
+})
+
+test("failUnsettledDisplayTools settles only open display parts", async () => {
+  const { published, publisher } = capture()
+  await Effect.runPromise(publisher.displayTool.start({ id: "call_open", name: "run_command" }))
+  await Effect.runPromise(publisher.displayTool.start({ id: "call_done", name: "run_command" }))
+  await Effect.runPromise(publisher.displayTool.complete({ id: "call_done" }))
+  const failed = await Effect.runPromise(
+    publisher.failUnsettledDisplayTools({ type: "aborted", message: "Tool call ended without a terminal update" }),
+  )
+  expect(failed).toBe(true)
+  expect(published.find((event) => event.type === "session.tool.failed.2")?.data).toMatchObject({ id: "call_open" })
+  expect(published.filter((event) => event.type === "session.tool.failed.2")).toHaveLength(1)
+  expect(publisher.record().needsContinuation).toBe(false)
+})

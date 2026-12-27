@@ -117,6 +117,8 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
     called: boolean
     settled: boolean
     providerExecuted: boolean
+    /** A host-API part for transcript display only; never replayed to the model. */
+    displayOnly?: boolean
     progress?: Tool.Metadata
     input?: InputExcerpt
     /** Whether input deltas arrived, so a repeated start is no longer just a relay duplicate. */
@@ -638,10 +640,111 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
     })
   })
 
+  /**
+   * Display-only tool parts, published by the host API from out-of-band tool
+   * channels (see `SessionToolParts`). They reuse the canonical tool events
+   * with the display-only marker, so projection and live clients render them
+   * like any other tool part, while model-history conversion drops them. They
+   * are tracked in the same `tools` map so the settlement sweeps settle them
+   * coherently, but they never drive a continuation step.
+   */
+  const displayStart = Effect.fnUntraced(function* (event: {
+    readonly id: string
+    readonly name: string
+    readonly input?: Record<string, unknown> | undefined
+  }) {
+    const existing = tools.get(event.id)
+    // An id already held by a provider tool call is refused, not overwritten.
+    if (existing) return existing.displayOnly === true
+    const tool: ToolState = {
+      name: event.name,
+      called: true,
+      settled: false,
+      providerExecuted: false,
+      displayOnly: true,
+    }
+    tools.set(event.id, tool)
+    yield* startAssistant()
+    yield* bus.publish(SessionEvent.Tool.Input.Started, {
+      sessionID: input.sessionID,
+      assistantMessageID,
+      id: event.id,
+      name: event.name,
+      displayOnly: true,
+    })
+    // `Called` folds the streaming part into its running state, which the
+    // terminal projections require; the arguments arrive complete from the
+    // host, so no input fragments are streamed.
+    yield* bus.publish(SessionEvent.Tool.Called, {
+      sessionID: input.sessionID,
+      assistantMessageID,
+      id: event.id,
+      input: event.input ?? {},
+      executed: false,
+    })
+    return true
+  })
+
+  const displayComplete = Effect.fnUntraced(function* (event: {
+    readonly id: string
+    readonly output?: string | undefined
+    readonly metadata?: Tool.Metadata | undefined
+  }) {
+    const tool = tools.get(event.id)
+    if (!tool?.displayOnly || tool.settled) return false
+    tool.settled = true
+    LiveToolMetadata.clear(assistantMessageID, event.id)
+    yield* bus.publish(SessionEvent.Tool.Success, {
+      sessionID: input.sessionID,
+      assistantMessageID,
+      id: event.id,
+      content: [
+        {
+          type: "text",
+          text: event.output !== undefined && event.output.length > 0 ? event.output : "(no output)",
+        },
+      ],
+      ...(event.metadata === undefined ? {} : { metadata: event.metadata }),
+      executed: false,
+    })
+    return true
+  })
+
+  const displayFail = Effect.fnUntraced(function* (event: { readonly id: string; readonly message: string }) {
+    const tool = tools.get(event.id)
+    if (!tool?.displayOnly || tool.settled) return false
+    tool.settled = true
+    LiveToolMetadata.clear(assistantMessageID, event.id)
+    yield* bus.publish(SessionEvent.Tool.Failed, {
+      sessionID: input.sessionID,
+      assistantMessageID,
+      id: event.id,
+      error: { type: "tool.execution", message: event.message },
+      executed: false,
+    })
+    return true
+  })
+
+  /** Settles display-only parts the host never terminalized before the step ended. */
+  const failUnsettledDisplayTools = Effect.fnUntraced(function* (error: SessionError.Error) {
+    let failed = false
+    for (const [id, tool] of tools) {
+      if (!tool.displayOnly || tool.settled) continue
+      if (yield* failTool(id, error)) failed = true
+    }
+    return failed
+  })
+
   return {
     publish: (event: StreamEvent): Effect.Effect<void> => publish(event),
     progress,
     toolExecution,
+    displayTool: {
+      start: displayStart,
+      complete: displayComplete,
+      fail: displayFail,
+    },
+    failUnsettledDisplayTools,
     flush,
     failAssistant,
     failTool,
@@ -658,9 +761,11 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
       providerFailed,
       failure: stepFailure,
       finish: stepSettlement,
+      // Display-only parts are transcript chrome, not model work: they never
+      // ask for another step.
       needsContinuation: Iterable.some(
         tools.values(),
-        (tool) => !tool.providerExecuted && (tool.called || tool.settled),
+        (tool) => !tool.providerExecuted && !tool.displayOnly && (tool.called || tool.settled),
       ),
     }),
     startAssistant,
