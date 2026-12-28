@@ -1557,6 +1557,8 @@ pub struct SessionMessageAssistantTool {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub executed: Option<bool>,
+    #[serde(rename = "displayOnly", default, skip_serializing_if = "Option::is_none")]
+    pub display_only: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native: Option<SessionMessageNative>,
     pub state: SessionMessageAssistantToolState,
@@ -4553,6 +4555,8 @@ pub struct SessionToolInputStartedData {
     pub assistant_message_id: SessionMessageID,
     pub id: String,
     pub name: String,
+    #[serde(rename = "displayOnly", default, skip_serializing_if = "Option::is_none")]
+    pub display_only: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -8880,6 +8884,28 @@ pub struct SessionUsageUpdated {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct SessionStepUsageData {
+    #[serde(rename = "sessionID")]
+    pub session_id: SessionID,
+    #[serde(rename = "assistantMessageID")]
+    pub assistant_message_id: SessionMessageID,
+    pub tokens: TokenUsageInfo,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct SessionStepUsage {
+    pub id: EventID,
+    #[serde(serialize_with = "crate::ser::number")]
+    pub created: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<IndexMap<String, serde_json::Value>>,
+    pub r#type: tag::SessionStepUsage,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<LocationRef>,
+    pub data: SessionStepUsageData,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct SessionTextDeltaData {
     #[serde(rename = "sessionID")]
     pub session_id: SessionID,
@@ -10332,6 +10358,7 @@ pub enum V2Event {
     SessionStepStarted(SessionStepStarted),
     SessionStepFirstToken(SessionStepFirstToken),
     SessionStepStreamed(SessionStepStreamed),
+    SessionStepUsage(SessionStepUsage),
     SessionStepEnded(SessionStepEnded),
     SessionStepFailed(SessionStepFailed),
     SessionTextStarted(SessionTextStarted),
@@ -10454,6 +10481,7 @@ impl V2Event {
             Some("session.step.started") => raw.variant().map(Self::SessionStepStarted),
             Some("session.step.first-token") => raw.variant().map(Self::SessionStepFirstToken),
             Some("session.step.streamed") => raw.variant().map(Self::SessionStepStreamed),
+            Some("session.step.usage") => raw.variant().map(Self::SessionStepUsage),
             Some("session.step.ended") => raw.variant().map(Self::SessionStepEnded),
             Some("session.step.failed") => raw.variant().map(Self::SessionStepFailed),
             Some("session.text.started") => raw.variant().map(Self::SessionTextStarted),
@@ -10572,6 +10600,7 @@ impl V2Event {
             Self::SessionStepStarted(value) => value.r#type.as_str(),
             Self::SessionStepFirstToken(value) => value.r#type.as_str(),
             Self::SessionStepStreamed(value) => value.r#type.as_str(),
+            Self::SessionStepUsage(value) => value.r#type.as_str(),
             Self::SessionStepEnded(value) => value.r#type.as_str(),
             Self::SessionStepFailed(value) => value.r#type.as_str(),
             Self::SessionTextStarted(value) => value.r#type.as_str(),
@@ -10688,6 +10717,7 @@ impl V2Event {
             Self::SessionStepStarted(value) => value.id.as_str(),
             Self::SessionStepFirstToken(value) => value.id.as_str(),
             Self::SessionStepStreamed(value) => value.id.as_str(),
+            Self::SessionStepUsage(value) => value.id.as_str(),
             Self::SessionStepEnded(value) => value.id.as_str(),
             Self::SessionStepFailed(value) => value.id.as_str(),
             Self::SessionTextStarted(value) => value.id.as_str(),
@@ -10804,6 +10834,7 @@ impl V2Event {
             Self::SessionStepStarted(value) => Some(value.created),
             Self::SessionStepFirstToken(value) => Some(value.created),
             Self::SessionStepStreamed(value) => Some(value.created),
+            Self::SessionStepUsage(value) => Some(value.created),
             Self::SessionStepEnded(value) => Some(value.created),
             Self::SessionStepFailed(value) => Some(value.created),
             Self::SessionTextStarted(value) => Some(value.created),
@@ -10919,6 +10950,7 @@ impl V2Event {
             Self::SessionStepStarted(value) => value.metadata.as_ref(),
             Self::SessionStepFirstToken(value) => value.metadata.as_ref(),
             Self::SessionStepStreamed(value) => value.metadata.as_ref(),
+            Self::SessionStepUsage(value) => value.metadata.as_ref(),
             Self::SessionStepEnded(value) => value.metadata.as_ref(),
             Self::SessionStepFailed(value) => value.metadata.as_ref(),
             Self::SessionTextStarted(value) => value.metadata.as_ref(),
@@ -11055,6 +11087,7 @@ impl V2Event {
             | Self::ModelUpdated(_)
             | Self::AgentUpdated(_)
             | Self::SessionUsageUpdated(_)
+            | Self::SessionStepUsage(_)
             | Self::SessionTextDelta(_)
             | Self::SessionReasoningDelta(_)
             | Self::SessionToolInputDelta(_)
@@ -11171,6 +11204,7 @@ impl V2Event {
             | Self::ModelUpdated(_)
             | Self::AgentUpdated(_)
             | Self::SessionUsageUpdated(_)
+            | Self::SessionStepUsage(_)
             | Self::SessionTextDelta(_)
             | Self::SessionReasoningDelta(_)
             | Self::SessionToolInputDelta(_)
@@ -11287,6 +11321,7 @@ impl V2Event {
             | Self::ModelUpdated(_)
             | Self::AgentUpdated(_)
             | Self::SessionUsageUpdated(_)
+            | Self::SessionStepUsage(_)
             | Self::SessionTextDelta(_)
             | Self::SessionReasoningDelta(_)
             | Self::SessionToolInputDelta(_)
@@ -11385,6 +11420,7 @@ pub enum EventKind {
     SessionStepStarted,
     SessionStepFirstToken,
     SessionStepStreamed,
+    SessionStepUsage,
     SessionStepEnded,
     SessionStepFailed,
     SessionTextStarted,
@@ -11462,7 +11498,7 @@ pub enum EventKind {
 
 impl EventKind {
     /// How many kinds there are, `Unknown` included.
-    pub const COUNT: usize = 110;
+    pub const COUNT: usize = 111;
 
     /// The kind an event whose `type` is `tag` decodes to.
     pub fn from_tag(tag: &str) -> Self {
@@ -11504,6 +11540,7 @@ impl EventKind {
             "session.step.started" => Self::SessionStepStarted,
             "session.step.first-token" => Self::SessionStepFirstToken,
             "session.step.streamed" => Self::SessionStepStreamed,
+            "session.step.usage" => Self::SessionStepUsage,
             "session.step.ended" => Self::SessionStepEnded,
             "session.step.failed" => Self::SessionStepFailed,
             "session.text.started" => Self::SessionTextStarted,
@@ -11627,6 +11664,7 @@ impl V2Event {
             Self::SessionStepStarted(_) => EventKind::SessionStepStarted,
             Self::SessionStepFirstToken(_) => EventKind::SessionStepFirstToken,
             Self::SessionStepStreamed(_) => EventKind::SessionStepStreamed,
+            Self::SessionStepUsage(_) => EventKind::SessionStepUsage,
             Self::SessionStepEnded(_) => EventKind::SessionStepEnded,
             Self::SessionStepFailed(_) => EventKind::SessionStepFailed,
             Self::SessionTextStarted(_) => EventKind::SessionTextStarted,
@@ -15977,22 +16015,22 @@ pub mod tag {
         SessionSkillActivated = "session.skill.activated", SessionStatus = "session.status",
         SessionStepEnded = "session.step.ended", SessionStepFailed = "session.step.failed",
         SessionStepFirstToken = "session.step.first-token", SessionStepStarted = "session.step.started",
-        SessionStepStreamed = "session.step.streamed", SessionSynthetic = "session.synthetic",
-        SessionTextDelta = "session.text.delta", SessionTextEnded = "session.text.ended",
-        SessionTextStarted = "session.text.started", SessionToolCalled = "session.tool.called",
-        SessionToolDurable = "session.tool.durable", SessionToolFailed = "session.tool.failed",
-        SessionToolInputDelta = "session.tool.input.delta", SessionToolInputEnded = "session.tool.input.ended",
-        SessionToolInputStarted = "session.tool.input.started", SessionToolProgress = "session.tool.progress",
-        SessionToolSuccess = "session.tool.success", SessionUnarchived = "session.unarchived",
-        SessionUsageRecorded = "session.usage.recorded", SessionUsageUpdated = "session.usage.updated",
-        SessionViewed = "session.viewed", Shell = "shell", ShellCreated = "shell.created",
-        ShellDeleted = "shell.deleted", ShellExited = "shell.exited", Skill = "skill", SkillUpdated = "skill.updated",
-        Snapshot = "snapshot", Streaming = "streaming", String = "string", Subagent = "subagent", Summary = "summary",
-        Synthetic = "synthetic", System = "system", Text = "text", Through = "through", Tool = "tool",
-        TuiCommandExecute = "tui.command.execute", TuiPromptAppend = "tui.prompt.append",
-        TuiSessionSelect = "tui.session.select", TuiToastShow = "tui.toast.show", Unpaired = "unpaired", Uri = "uri",
-        Url = "url", User = "user", VcsBranchUpdated = "vcs.branch.updated", Video = "video", Webrtc = "webrtc",
-        WebsearchUpdated = "websearch.updated", Websocket = "websocket", WorktreeResolved = "worktree.resolved",
-        WorktreeUpdated = "worktree.updated",
+        SessionStepStreamed = "session.step.streamed", SessionStepUsage = "session.step.usage",
+        SessionSynthetic = "session.synthetic", SessionTextDelta = "session.text.delta",
+        SessionTextEnded = "session.text.ended", SessionTextStarted = "session.text.started",
+        SessionToolCalled = "session.tool.called", SessionToolDurable = "session.tool.durable",
+        SessionToolFailed = "session.tool.failed", SessionToolInputDelta = "session.tool.input.delta",
+        SessionToolInputEnded = "session.tool.input.ended", SessionToolInputStarted = "session.tool.input.started",
+        SessionToolProgress = "session.tool.progress", SessionToolSuccess = "session.tool.success",
+        SessionUnarchived = "session.unarchived", SessionUsageRecorded = "session.usage.recorded",
+        SessionUsageUpdated = "session.usage.updated", SessionViewed = "session.viewed", Shell = "shell",
+        ShellCreated = "shell.created", ShellDeleted = "shell.deleted", ShellExited = "shell.exited", Skill = "skill",
+        SkillUpdated = "skill.updated", Snapshot = "snapshot", Streaming = "streaming", String = "string",
+        Subagent = "subagent", Summary = "summary", Synthetic = "synthetic", System = "system", Text = "text",
+        Through = "through", Tool = "tool", TuiCommandExecute = "tui.command.execute",
+        TuiPromptAppend = "tui.prompt.append", TuiSessionSelect = "tui.session.select", TuiToastShow = "tui.toast.show",
+        Unpaired = "unpaired", Uri = "uri", Url = "url", User = "user", VcsBranchUpdated = "vcs.branch.updated",
+        Video = "video", Webrtc = "webrtc", WebsearchUpdated = "websearch.updated", Websocket = "websocket",
+        WorktreeResolved = "worktree.resolved", WorktreeUpdated = "worktree.updated",
     }
 }

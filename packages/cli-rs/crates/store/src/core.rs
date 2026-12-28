@@ -490,6 +490,7 @@ impl State {
             V2Event::SessionStepStarted(event) => self.on_step_started(event),
             V2Event::SessionStepFirstToken(event) => self.on_step_first_token(event),
             V2Event::SessionStepStreamed(event) => self.on_step_streamed(event),
+            V2Event::SessionStepUsage(event) => self.on_step_usage(event),
             V2Event::SessionStepEnded(event) => self.on_step_ended(event),
             V2Event::SessionStepFailed(event) => {
                 self.on_step_failed(event);

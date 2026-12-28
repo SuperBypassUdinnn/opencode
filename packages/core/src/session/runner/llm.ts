@@ -38,6 +38,7 @@ import { aiClient } from "../../effect/app-node-platform.js"
 import { StepFailedError } from "../error.js"
 import { SessionRunnerRetry } from "./retry.js"
 import { SessionStep } from "./step.js"
+import { LiveUsage } from "./live-usage.js"
 import { SessionToolParts } from "../tool-parts.js"
 import { PersistentPty } from "../../persistent-pty/index.js"
 import { ToolOutput } from "../../tool-output.js"
@@ -92,11 +93,13 @@ const layer = Layer.effect(
 
     // Completes an assistant whose step never published a terminal, so its row cannot stay open.
     const settleAssistant = (sessionID: SessionSchema.ID, assistantMessageID: SessionMessage.ID) =>
-      bus.publish(SessionEvent.Step.Failed, {
-        sessionID,
-        assistantMessageID,
-        error: { type: "aborted", message: "Step interrupted" },
-      })
+      bus
+        .publish(SessionEvent.Step.Failed, {
+          sessionID,
+          assistantMessageID,
+          error: { type: "aborted", message: "Step interrupted" },
+        })
+        .pipe(Effect.tap(() => Effect.sync(() => LiveUsage.clear(assistantMessageID))))
 
     // Each drain is one turn and starts its own trace, whatever fiber woke it.
     const drain = Effect.fn("SessionRunner.drain", { root: true })(function* (input: DrainInput) {

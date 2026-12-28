@@ -26,7 +26,7 @@ use crate::protocols::shared::{
 use crate::schema::events::{
     EventStream, FinishEvent, MediaEvent, RawEvent, ReasoningDeltaEvent, ReasoningEndEvent,
     ReasoningStartEvent, StreamEvent, TextDeltaEvent, TextEndEvent, TextStartEvent, ToolCallEvent,
-    Usage, UsageCost, UsageCostSource,
+    Usage, UsageCost, UsageCostSource, UsageEvent,
 };
 use crate::schema::finish::{FinishDetails, FinishReason};
 use crate::schema::media::{MediaAsset, MediaSource};
@@ -1126,6 +1126,16 @@ fn map_usage_with_metadata(
     })
 }
 
+fn same_usage(prev: Option<&RawGeminiUsage>, next: &RawGeminiUsage) -> bool {
+    prev.and_then(|u| u.cached_content_token_count) == next.cached_content_token_count
+        && prev.and_then(|u| u.thoughts_token_count) == next.thoughts_token_count
+        && prev.and_then(|u| u.prompt_token_count) == next.prompt_token_count
+        && prev.and_then(|u| u.tool_use_prompt_token_count) == next.tool_use_prompt_token_count
+        && prev.and_then(|u| u.candidates_token_count) == next.candidates_token_count
+        && prev.and_then(|u| u.total_token_count) == next.total_token_count
+        && prev.and_then(|u| u.cost) == next.cost
+}
+
 fn map_continued_usage(hops: &[RawGeminiUsage], metadata_key: &str) -> Option<Usage> {
     let first = hops.first()?;
     let sum_u64 = |f: fn(&RawGeminiUsage) -> Option<u64>| -> Option<u64> {
@@ -1470,14 +1480,31 @@ impl ParserState {
         if let Some(pf) = obj.get("promptFeedback").and_then(Value::as_object) {
             self.prompt_feedback = Some(pf.clone());
         }
-        if let Some(u) = obj.get("usageMetadata").and_then(decode_usage) {
+        let incoming_usage = obj.get("usageMetadata").and_then(decode_usage);
+        let usage_changed = incoming_usage
+            .as_ref()
+            .is_some_and(|u| !same_usage(self.usage.as_ref(), u));
+        if let Some(u) = incoming_usage {
             self.usage = Some(u);
         }
 
+        let usage_events = |usage: Option<Usage>| -> Vec<StreamEvent> {
+            usage
+                .map(|usage| {
+                    vec![StreamEvent::Usage(UsageEvent {
+                        usage,
+                        native: None,
+                    })]
+                })
+                .unwrap_or_default()
+        };
+
         let candidate = match obj.get("candidates") {
-            None | Some(Value::Null) => return Ok(Vec::new()),
+            None | Some(Value::Null) => {
+                return Ok(usage_events(self.progressive_usage(usage_changed)));
+            }
             Some(Value::Array(arr)) => match arr.first() {
-                None => return Ok(Vec::new()),
+                None => return Ok(usage_events(self.progressive_usage(usage_changed))),
                 Some(Value::Object(c)) => c,
                 _ => {
                     return Err(invalid_stream_event(
@@ -1532,8 +1559,10 @@ impl ParserState {
                 .with_code(code));
         }
 
+        let progressive = self.progressive_usage(usage_changed);
+
         let content = match candidate.get("content") {
-            None | Some(Value::Null) => return Ok(Vec::new()),
+            None | Some(Value::Null) => return Ok(usage_events(progressive)),
             Some(Value::Object(c)) => c,
             _ => {
                 return Err(invalid_stream_event(
@@ -1554,7 +1583,7 @@ impl ParserState {
         })?;
 
         let parts = match content.get("parts") {
-            None | Some(Value::Null) => return Ok(Vec::new()),
+            None | Some(Value::Null) => return Ok(usage_events(progressive)),
             Some(Value::Array(arr)) => arr,
             _ => {
                 return Err(invalid_stream_event(
@@ -1672,7 +1701,27 @@ impl ParserState {
             }
         }
 
+        if let Some(usage) = progressive {
+            events.push(StreamEvent::Usage(UsageEvent {
+                usage,
+                native: None,
+            }));
+        }
+
         Ok(events)
+    }
+
+    fn progressive_usage(&self, changed: bool) -> Option<Usage> {
+        if self.finish_reason.is_some() || !changed {
+            return None;
+        }
+        if let Some(hops) = &self.continued_usage {
+            let mut combined = hops.clone();
+            combined.push(self.usage.clone().unwrap_or_default());
+            map_continued_usage(&combined, &self.metadata_key)
+        } else {
+            map_usage(self.usage.as_ref(), &self.metadata_key)
+        }
     }
 
     fn finish(&mut self) -> Vec<StreamEvent> {

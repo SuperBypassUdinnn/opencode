@@ -369,6 +369,17 @@ export namespace Step {
   })
   export type Streamed = typeof Streamed.Type
 
+  /** Live mid-turn token occupancy for a running step; Step.Ended carries the durable final counts. */
+  export const Usage = Event.ephemeral({
+    type: "session.step.usage",
+    schema: {
+      ...Base,
+      assistantMessageID: SessionMessage.ID,
+      tokens: TokenUsage.Info,
+    },
+  })
+  export type Usage = typeof Usage.Type
+
   export const Ended = Event.durable({
     type: "session.step.ended",
     ...options,
@@ -710,6 +721,7 @@ export const Definitions = Event.inventory(
   Step.Started,
   Step.FirstToken,
   Step.Streamed,
+  Step.Usage,
   Step.Ended,
   Step.Failed,
   Text.Started,

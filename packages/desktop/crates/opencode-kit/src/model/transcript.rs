@@ -190,7 +190,7 @@ impl Transcript {
             return (self.apply_from(ty, d, now), false);
         }
         match ty {
-            "session.text.delta" | "session.reasoning.delta" => (None, false),
+            "session.text.delta" | "session.reasoning.delta" | "session.step.usage" => (None, false),
             "session.step.ended" | "session.step.failed" => {
                 gapped.remove(mid);
                 (self.apply_from(ty, d, now), true)
@@ -392,6 +392,7 @@ impl Transcript {
                     | "session.step.started"
                     | "session.step.first-token"
                     | "session.step.streamed"
+                    | "session.step.usage"
                     | "session.step.ended"
                     | "session.step.failed"
                     | "session.retry.scheduled"
@@ -573,6 +574,9 @@ impl Transcript {
             }),
             "session.step.streamed" => self.with_assistant_mut(mid, |a| {
                 a.streamed = OptTimestamp::some(d["eventCreated"].as_i64().unwrap_or(now));
+            }),
+            "session.step.usage" => self.with_assistant_mut(mid, |a| {
+                if d["tokens"].is_object() { a.set_tokens(Some(Tokens::parse(&d["tokens"]))); }
             }),
             "session.retry.scheduled" => self.with_assistant_mut(mid, |a| a.set_retry(Retry::parse(d))),
             "session.execution.succeeded" | "session.execution.failed" | "session.execution.interrupted" => {

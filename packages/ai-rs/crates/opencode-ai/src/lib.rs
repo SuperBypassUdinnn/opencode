@@ -247,7 +247,7 @@ pub use schema::events::{
     FinishEvent, MediaEvent, RawEvent, ReasoningDeltaEvent, ReasoningEndEvent, ReasoningStartEvent,
     StepFinishEvent, StepStartEvent, StreamEvent, TextDeltaEvent, TextEndEvent, TextResponse,
     TextStartEvent, ToolCallEvent, ToolInputDeltaEvent, ToolInputEndEvent, ToolInputErrorEvent,
-    ToolInputStartEvent, ToolResultEvent, Usage,
+    ToolInputStartEvent, ToolResultEvent, Usage, UsageEvent,
 };
 pub use schema::finish::{FinishDetails, FinishReason, PartialResponse};
 pub use schema::ids::{ModelId, ProviderId};

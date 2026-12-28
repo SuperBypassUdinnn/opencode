@@ -1120,6 +1120,79 @@ describe("Gemini route", () => {
     }),
   )
 
+  it.effect("emits progressive usage events for non-terminal usageMetadata chunks without losing final usage", () =>
+    Effect.gen(function* () {
+      const body = sseEvents(
+        {
+          usageMetadata: {
+            promptTokenCount: 1200,
+            totalTokenCount: 1200,
+          },
+        },
+        // Duplicate mid-turn usage should be deduplicated
+        {
+          usageMetadata: {
+            promptTokenCount: 1200,
+            totalTokenCount: 1200,
+          },
+        },
+        {
+          candidates: [
+            {
+              content: {
+                role: "model",
+                parts: [{ text: "Working..." }],
+              },
+            },
+          ],
+          usageMetadata: {
+            promptTokenCount: 2400,
+            totalTokenCount: 2400,
+          },
+        },
+        {
+          candidates: [
+            {
+              content: {
+                role: "model",
+                parts: [{ text: " Done." }],
+              },
+              finishReason: "STOP",
+            },
+          ],
+          usageMetadata: {
+            promptTokenCount: 2400,
+            cachedContentTokenCount: 1800,
+            candidatesTokenCount: 15,
+            thoughtsTokenCount: 5,
+            totalTokenCount: 2420,
+          },
+        },
+      )
+      const response = yield* generateResponse(request).pipe(Effect.provide(fixedResponse(body)))
+
+      expect(response.text).toBe("Working... Done.")
+      const usageEvents = response.events.filter((event) => event.type === "usage")
+      expect(usageEvents).toHaveLength(2)
+      expect(usageEvents[0]?.usage).toMatchObject({
+        inputTokens: 1200,
+        totalTokens: 1200,
+      })
+      expect(usageEvents[1]?.usage).toMatchObject({
+        inputTokens: 2400,
+        totalTokens: 2400,
+      })
+      expect(response.usage).toMatchObject({
+        inputTokens: 2400,
+        nonCachedInputTokens: 600,
+        cacheReadInputTokens: 1800,
+        outputTokens: 20,
+        reasoningTokens: 5,
+        totalTokens: 2420,
+      })
+    }),
+  )
+
   it.effect("assigns unique ids to separated reasoning blocks", () =>
     Effect.gen(function* () {
       const body = sseEvents(

@@ -1222,6 +1222,7 @@ export type ExperimentalSessionLogOutput =
             readonly assistantMessageID: SessionMessage.ID
             readonly id: string
             readonly name: string
+            readonly displayOnly?: boolean | undefined
           }
         }
       | {
@@ -2290,6 +2291,7 @@ export type EventSubscribeInput = {
         | "session.step.started"
         | "session.step.first-token"
         | "session.step.streamed"
+        | "session.step.usage"
         | "session.step.ended"
         | "session.step.failed"
         | "session.text.started"

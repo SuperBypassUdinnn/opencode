@@ -1956,7 +1956,7 @@ export type SessionToolInputStarted = {
   type: "session.tool.input.started"
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
   location?: LocationRef
-  data: { sessionID: SessionID; assistantMessageID: SessionMessageID; id: string; name: string }
+  data: { sessionID: SessionID; assistantMessageID: SessionMessageID; id: string; name: string; displayOnly?: boolean }
 }
 
 export type SessionToolInputEnded = {
@@ -2177,6 +2177,15 @@ export type SessionUsageUpdated = {
   type: "session.usage.updated"
   location?: LocationRef
   data: { sessionID: SessionID; cost: MoneyUSD; tokens: TokenUsageInfo }
+}
+
+export type SessionStepUsage = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.step.usage"
+  location?: LocationRef
+  data: { sessionID: SessionID; assistantMessageID: SessionMessageID; tokens: TokenUsageInfo }
 }
 
 export type SessionTextDelta = {
@@ -3230,6 +3239,7 @@ export type SessionMessageAssistantTool = {
   id: string
   name: string
   executed?: boolean
+  displayOnly?: boolean
   native?: SessionMessageNative
   state:
     | SessionMessageToolStateStreaming
@@ -3270,6 +3280,7 @@ export type SessionMessageAssistantTool1 = {
   id: string
   name: string
   executed?: boolean
+  displayOnly?: boolean
   native?: SessionMessageNative1
   state:
     | SessionMessageToolStateStreaming
@@ -3577,6 +3588,7 @@ export type V2Event =
   | SessionStepStarted
   | SessionStepFirstToken
   | SessionStepStreamed
+  | SessionStepUsage
   | SessionStepEnded
   | SessionStepFailed
   | SessionTextStarted
@@ -5259,6 +5271,7 @@ export type EventSubscribeInput = {
         | "session.step.started"
         | "session.step.first-token"
         | "session.step.streamed"
+        | "session.step.usage"
         | "session.step.ended"
         | "session.step.failed"
         | "session.text.started"

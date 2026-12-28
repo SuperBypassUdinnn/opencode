@@ -293,6 +293,14 @@ export const MediaEvent = Schema.Struct({
 }).annotate({ identifier: "AI.Event.Media" })
 export type MediaEvent = Schema.Schema.Type<typeof MediaEvent>
 
+/** Progressive mid-turn usage reported before the stream finishes. */
+export const UsageEvent = Schema.Struct({
+  type: Schema.tag("usage"),
+  usage: Usage,
+  native: Schema.optional(NativeMetadata),
+}).annotate({ identifier: "AI.Event.Usage" })
+export type UsageEvent = Schema.Schema.Type<typeof UsageEvent>
+
 /** One provider frame as received, emitted before the events parsed from it when the request sets `includeRaw`. */
 export const RawEvent = Schema.Struct({
   type: Schema.tag("raw"),
@@ -316,6 +324,7 @@ const streamEventTagged = Schema.Union([
   ToolCallEvent,
   ToolResultEvent,
   MediaEvent,
+  UsageEvent,
   StepFinishEvent,
   FinishEvent,
   RawEvent,
@@ -372,6 +381,11 @@ export const StreamEvent = Object.assign(streamEventTagged, {
   toolResult: (input: WithID<ToolResultEvent, ToolCallID>) =>
     ToolResultEvent.make({ ...input, id: toolCallID(input.id) }),
   media: MediaEvent.make,
+  usage: (input: Omit<UsageEvent, "type" | "usage"> & { readonly usage: UsageInput }) =>
+    UsageEvent.make({
+      ...input,
+      usage: Usage.make(input.usage),
+    }),
   stepFinish: (input: WithUsage<StepFinishEvent>) =>
     StepFinishEvent.make({
       ...input,
@@ -488,7 +502,7 @@ const toolResultContent = (event: ToolResultEvent): AssistantPart =>
 
 const reduceResponseState = (state: ResponseState, event: StreamEvent): ResponseState => {
   if (event.type === "raw") return state
-  if (event.type !== "step-start") state.output = true
+  if (event.type !== "step-start" && event.type !== "usage") state.output = true
   if (event.type === "finish") {
     if (event.usage !== undefined) state.usage = event.usage
     state.finish = finishDetails(event)

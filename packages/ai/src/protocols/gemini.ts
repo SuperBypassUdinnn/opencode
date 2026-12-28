@@ -467,6 +467,15 @@ const fromRequest = Effect.fn("Gemini.fromRequest")(function* (
 // `toolUsePromptTokenCount` is additional billed input. `candidatesTokenCount` is *exclusive*
 // of `thoughtsTokenCount` — visible-only, not a total — so we sum the two
 // to produce the inclusive `outputTokens` the rest of the contract expects.
+const sameUsage = (a: GeminiUsage | undefined, b: GeminiUsage | undefined): boolean =>
+  (a?.cachedContentTokenCount ?? undefined) === (b?.cachedContentTokenCount ?? undefined) &&
+  (a?.thoughtsTokenCount ?? undefined) === (b?.thoughtsTokenCount ?? undefined) &&
+  (a?.promptTokenCount ?? undefined) === (b?.promptTokenCount ?? undefined) &&
+  (a?.toolUsePromptTokenCount ?? undefined) === (b?.toolUsePromptTokenCount ?? undefined) &&
+  (a?.candidatesTokenCount ?? undefined) === (b?.candidatesTokenCount ?? undefined) &&
+  (a?.totalTokenCount ?? undefined) === (b?.totalTokenCount ?? undefined) &&
+  (a?.cost ?? undefined) === (b?.cost ?? undefined)
+
 const mapUsage = (
   usage: GeminiUsage | undefined,
   metadataKey: string,
@@ -636,7 +645,14 @@ const step = (state: ParserState, event: GeminiEvent | NextRequest) => {
       }),
     )
   }
-  if (!candidate?.content) return Effect.succeed([nextState, []] as const)
+  const progressiveUsage =
+    nextState.finishReason === undefined && event.usageMetadata && !sameUsage(state.usage, event.usageMetadata)
+      ? state.continuedUsage === undefined
+        ? mapUsage(event.usageMetadata, state.metadataKey)
+        : mapContinuedUsage([...state.continuedUsage, event.usageMetadata], state.metadataKey)
+      : undefined
+  if (!candidate?.content)
+    return Effect.succeed([nextState, progressiveUsage ? [StreamEvent.usage({ usage: progressiveUsage })] : []] as const)
 
   const events: StreamEvent[] = []
   let hasToolCalls = nextState.hasToolCalls
@@ -738,6 +754,8 @@ const step = (state: ParserState, event: GeminiEvent | NextRequest) => {
       hasToolCalls = true
     }
   }
+
+  if (progressiveUsage !== undefined) events.push(StreamEvent.usage({ usage: progressiveUsage }))
 
   return Effect.succeed([
     {
