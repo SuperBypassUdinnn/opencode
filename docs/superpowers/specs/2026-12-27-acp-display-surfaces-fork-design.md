@@ -167,3 +167,46 @@ Feed the existing TUI edit card the shape it already renders: `metadata = { file
 4. Display-only invariant demonstrated by tests: absent from `toLLMMessages`, never a continuation trigger, settled by the step sweep.
 
 
+
+## 8. Phase 2c: minimal edit diffs and per-session agy workdir
+
+Owner-approved 2026-12-28 (P-20261228-01 in the config-repo proposal ledger;
+implemented in `opencode-antigravity-acp`). Phase 2b pinned the edit patch as
+a whole-file single hunk ("no diff library"); live acceptance
+(`ses_d4651cdbbffe3bUntlLp0Brrm7`) showed two gaps this phase closes.
+
+### 8.1 Minimal edit diffs
+
+Revise §5.2 #2: the patch is built from a real minimal line diff between
+`oldText` and `newText` (LCS dynamic programming, still no external diff
+library), emitted as one or more unified hunks with at most three context
+lines and truthful per-hunk and total addition/deletion counts. Files larger
+than the bounded diff threshold (either side over 2000 lines) fall back to
+the Phase 2b whole-file single hunk so memory stays bounded. When the texts
+are identical, or agy sends no usable diff block, the gateway completes
+without metadata — the nothing-fabricated invariant is unchanged. Header
+forms (`--- a/<relativePath>` / `+++ b/<relativePath>`) and the added-file
+(`@@ -0,0 +1,N @@`) and deleted-file (`@@ -1,N +0,0 @@`) shapes stay as in
+Phase 2b.
+
+### 8.2 Per-session agy workdir
+
+`session/new` accepts a per-session `cwd` (probe 2026-12-28,
+`~/.local/state/opencode-work/acp-phase2c-probe/`: agy reports the requested
+cwd, not the child process cwd, so no per-location child multiplexing is
+needed). The plugin resolves the OpenCode session's project directory from
+the host session surface and passes it as the `session/new` cwd for that
+session's turns (fresh, fork, and restore establishment paths); the agy child
+process cwd stays the plugin host location and profile/env isolation is
+untouched. Sessions without a resolvable directory (or hosts without the
+session surface) keep today's behavior — fail-open.
+
+### 8.3 Verification
+
+- Plugin unit tests: minimal-hunk construction (single-line change yields a
+  one-line hunk with true counts), added/deleted files, identical texts
+  produce no metadata, large-file fallback, cwd threading (per-session cwd
+  reaches `session/new`; fallback to the runtime cwd).
+- Full plugin pipeline PASS; owner-run live acceptance: a 1-line edit renders
+  a minimal hunk, and agy creates files inside the session's project
+  directory in a non-plugin-project session.
