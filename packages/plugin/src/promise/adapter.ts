@@ -753,6 +753,13 @@ export function fromPromise(plugin: Plugin) {
               reply: adaptApiMethod(SessionEndpoints["session.form.reply"], host.session.form.reply),
               cancel: adaptApiMethod(SessionEndpoints["session.form.cancel"], host.session.form.cancel),
             },
+            // External tool execution has no HTTP endpoint: lifecycle errors
+            // (no active step, unknown session, invalid session id) reject the
+            // Promise while tool and permission failures resolve as errors.
+            tool: {
+              execute: (input) => run(host.session.tool.execute(input)),
+              definitions: () => run(host.session.tool.definitions()),
+            },
             // Display-only tool parts have no HTTP endpoint: the host API is
             // the only surface, so the methods wrap the host effects directly.
             // Typed failures (for example, no active step) resolve to false.

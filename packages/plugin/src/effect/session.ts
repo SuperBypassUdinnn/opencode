@@ -8,6 +8,7 @@ import type { SessionInbox } from "@opencode/schema/session-inbox"
 import type { SessionError } from "@opencode/schema/session-error"
 import type { SessionMessage } from "@opencode/schema/session-message"
 import type { TokenUsage } from "@opencode/schema/token-usage"
+import type { Tool } from "@opencode/schema/tool"
 import type { Effect, JsonSchema, Types } from "effect"
 import type { Message } from "../message.js"
 import type { ModelHooks } from "./registration.js"
@@ -260,8 +261,62 @@ export type SessionDomain = Pick<
 > &
   Pick<ExperimentalSessionApi<unknown>, "wait" | "instructions"> & {
     readonly hook: ModelHooks<SessionHooks>
+    readonly tool: SessionToolApi
     readonly toolPart: SessionToolPartApi
   }
+
+/** Compiled definition of a registered tool suitable for external runtimes. */
+export interface SessionToolDefinition {
+  readonly id: string
+  readonly name: string
+  readonly namespace?: string
+  readonly description: string
+  readonly inputSchema: Readonly<Record<string, unknown>>
+}
+
+/** Input to execute a registered tool inside a session's active step. */
+export interface SessionToolExecuteInput {
+  readonly sessionID: string
+  readonly tool: string
+  readonly input: unknown
+  readonly callID?: string
+}
+
+/** Result returned from executing a registered tool during an active step. */
+export type SessionToolExecuteResult =
+  | {
+      readonly status: "completed"
+      readonly callID: string
+      readonly content: ReadonlyArray<Tool.Content>
+      readonly output?: unknown
+      readonly metadata?: Tool.Metadata
+    }
+  | {
+      readonly status: "error"
+      readonly callID: string
+      readonly error: { readonly message: string; readonly type?: string }
+      readonly metadata?: Tool.Metadata
+    }
+
+/**
+ * Failure of a session tool call before execution starts (for example,
+ * `"SessionToolExecution.NoActiveStep"` when no model step is active, or
+ * `"Session.NotFoundError"` when the session does not exist).
+ * Failures during tool execution or permission checks resolve as
+ * `{ status: "error", ... }` instead.
+ */
+export interface SessionToolError {
+  readonly message: string
+}
+
+/**
+ * Executes registered OpenCode tools inside a session's active model step and
+ * exposes their compiled JSON Schema definitions to external runtimes.
+ */
+export interface SessionToolApi {
+  readonly execute: (input: SessionToolExecuteInput) => Effect.Effect<SessionToolExecuteResult, SessionToolError>
+  readonly definitions: () => Effect.Effect<ReadonlyArray<SessionToolDefinition>>
+}
 
 /** Starts a display-only tool part on the session's active model step. */
 export interface SessionToolPartStart {
