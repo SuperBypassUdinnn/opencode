@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { Cause, Deferred, Effect, Exit, Fiber } from "effect"
+import { Cause, DateTime, Deferred, Effect, Exit, Fiber } from "effect"
 import { eq } from "drizzle-orm"
 import { StreamEvent } from "@opencode/ai/effect"
 import { Money } from "@opencode/schema/money"
@@ -22,6 +22,7 @@ import { Provider } from "@opencode/core/provider"
 import { AbsolutePath, RelativePath } from "@opencode/core/schema"
 import { Snapshot } from "@opencode/core/snapshot"
 import { createStreamEventPublisher } from "@opencode/core/session/runner/publish-stream-event"
+import { LiveText } from "@opencode/core/session/runner/live-text"
 import { HOSTED_JSON_RESULT_KEY } from "@opencode/core/session/runner/to-llm-message"
 import { SessionUsage } from "@opencode/core/session/usage"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -36,10 +37,12 @@ const capture = (
   options?: {
     readonly interruptProgress?: boolean
     readonly beforeTextDelta?: Effect.Effect<void>
+    readonly beforeReasoningEnded?: Effect.Effect<void>
     readonly pendingSnapshot?: Effect.Effect<Snapshot.ID | undefined>
   },
 ) => {
   const published: Array<{ readonly type: string; readonly data: unknown }> = []
+  const assistantMessageID = SessionMessage.ID.create()
   const bus: Pick<Bus.Interface, "publish"> = {
     publish: (definition, data) => {
       const publish = Effect.sync(() => {
@@ -52,12 +55,15 @@ const capture = (
       })
       if (definition.type === SessionEvent.Text.Delta.type && options?.beforeTextDelta)
         return options.beforeTextDelta.pipe(Effect.andThen(publish))
+      if (definition.type === SessionEvent.Reasoning.Ended.type && options?.beforeReasoningEnded)
+        return options.beforeReasoningEnded.pipe(Effect.andThen(publish))
       return definition.type === SessionEvent.Tool.Progress.type && options?.interruptProgress
         ? publish.pipe(Effect.andThen(Effect.interrupt))
         : publish
     },
   }
   return {
+    assistantMessageID,
     published,
     publisher: createStreamEventPublisher(bus, {
       sessionID,
@@ -69,7 +75,7 @@ const capture = (
       metadataKey,
       pendingSnapshot: options?.pendingSnapshot,
       started: 0,
-      assistantMessageID: SessionMessage.ID.create(),
+      assistantMessageID,
     }),
   }
 }
@@ -843,4 +849,178 @@ test("failUnsettledDisplayTools settles only open display parts", async () => {
   expect(published.find((event) => event.type === "session.tool.failed.2")?.data).toMatchObject({ id: "call_open" })
   expect(published.filter((event) => event.type === "session.tool.failed.2")).toHaveLength(1)
   expect(publisher.record().needsContinuation).toBe(false)
+})
+
+test("displayTool.start splits active reasoning and ignores upstream full-text override after split", async () => {
+  const { published, publisher } = capture()
+  await Effect.runPromise(publisher.publish(StreamEvent.reasoningStart({ id: "reasoning-0" })))
+  await Effect.runPromise(publisher.publish(StreamEvent.reasoningDelta({ id: "reasoning-0", text: "p1" })))
+  expect(await Effect.runPromise(publisher.displayTool.start({ id: "call_1", name: "shell" }))).toBe(true)
+  // Repeated start for the same display tool id does not split again.
+  expect(await Effect.runPromise(publisher.displayTool.start({ id: "call_1", name: "shell" }))).toBe(true)
+  await Effect.runPromise(publisher.publish(StreamEvent.reasoningDelta({ id: "reasoning-0", text: "p2" })))
+  await Effect.runPromise(
+    publisher.publish(StreamEvent.reasoningEnd({ id: "reasoning-0", text: "p1p2" })),
+  )
+
+  const order = published
+    .filter((event) => event.type.startsWith("session.reasoning.") || event.type === "session.tool.input.started.1")
+    .map((event) => {
+      const data = event.data as { ordinal?: number; text?: string; delta?: string; id?: string }
+      return `${event.type}:${data.ordinal ?? data.id}:${data.text ?? data.delta ?? ""}`
+    })
+  expect(order).toEqual([
+    "session.reasoning.started.1:0:",
+    "session.reasoning.delta:0:p1",
+    "session.reasoning.ended.1:0:p1",
+    "session.tool.input.started.1:call_1:",
+    "session.reasoning.started.1:1:",
+    "session.reasoning.delta:1:p2",
+    "session.reasoning.ended.1:1:p2",
+  ])
+})
+
+test("displayTool.start splits active text and keeps LiveText synchronized across segments", async () => {
+  const { assistantMessageID, published, publisher } = capture()
+  const emptyOverlay = (parts: readonly SessionMessage.AssistantContent[]) =>
+    SessionMessage.Assistant.make({
+      id: assistantMessageID,
+      type: "assistant",
+      agent: Agent.ID.make("build"),
+      model: { id: Model.ID.make("model"), providerID: Provider.ID.opencode },
+      content: [...parts],
+      time: { created: DateTime.makeUnsafe(0) },
+    })
+
+  await Effect.runPromise(publisher.publish(StreamEvent.textStart({ id: "text-0" })))
+  await Effect.runPromise(publisher.publish(StreamEvent.textDelta({ id: "text-0", text: "a" })))
+  expect(LiveText.overlay(emptyOverlay([{ type: "text", text: "" }]))).toMatchObject({
+    content: [{ type: "text", text: "a" }],
+  })
+
+  expect(await Effect.runPromise(publisher.displayTool.start({ id: "call_1", name: "shell" }))).toBe(true)
+  // Pre-tool LiveText is cleared so it cannot leak onto an empty post-tool text part.
+  expect(
+    LiveText.overlay(
+      emptyOverlay([
+        { type: "text", text: "a" },
+        { type: "text", text: "" },
+      ]),
+    ),
+  ).toMatchObject({
+    content: [
+      { type: "text", text: "a" },
+      { type: "text", text: "" },
+    ],
+  })
+
+  await Effect.runPromise(publisher.publish(StreamEvent.textDelta({ id: "text-0", text: "b" })))
+  expect(
+    LiveText.overlay(
+      emptyOverlay([
+        { type: "text", text: "a" },
+        { type: "text", text: "" },
+      ]),
+    ),
+  ).toMatchObject({
+    content: [
+      { type: "text", text: "a" },
+      { type: "text", text: "b" },
+    ],
+  })
+
+  await Effect.runPromise(publisher.publish(StreamEvent.textEnd({ id: "text-0", text: "ab" })))
+  expect(
+    LiveText.overlay(
+      emptyOverlay([
+        { type: "text", text: "a" },
+        { type: "text", text: "settled" },
+      ]),
+    ),
+  ).toMatchObject({
+    content: [
+      { type: "text", text: "a" },
+      { type: "text", text: "settled" },
+    ],
+  })
+
+  const order = published
+    .filter((event) => event.type.startsWith("session.text.") || event.type === "session.tool.input.started.1")
+    .map((event) => {
+      const data = event.data as { ordinal?: number; text?: string; delta?: string; id?: string }
+      return `${event.type}:${data.ordinal ?? data.id}:${data.text ?? data.delta ?? ""}`
+    })
+  expect(order).toEqual([
+    "session.text.started.1:0:",
+    "session.text.delta:0:a",
+    "session.text.ended.1:0:a",
+    "session.tool.input.started.1:call_1:",
+    "session.text.started.1:1:",
+    "session.text.delta:1:b",
+    "session.text.ended.1:1:b",
+  ])
+})
+
+test("post-split end with no new deltas does not emit an empty extra part", async () => {
+  const { published, publisher } = capture()
+  await Effect.runPromise(publisher.publish(StreamEvent.reasoningStart({ id: "reasoning-0" })))
+  await Effect.runPromise(publisher.publish(StreamEvent.reasoningDelta({ id: "reasoning-0", text: "p1" })))
+  await Effect.runPromise(publisher.displayTool.start({ id: "call_1", name: "shell" }))
+  await Effect.runPromise(publisher.displayTool.start({ id: "call_2", name: "shell" }))
+  await Effect.runPromise(publisher.publish(StreamEvent.reasoningDelta({ id: "reasoning-0", text: "" })))
+  await Effect.runPromise(publisher.publish(StreamEvent.reasoningEnd({ id: "reasoning-0" })))
+
+  expect(published.filter((event) => event.type === "session.reasoning.started.1")).toHaveLength(1)
+  expect(published.filter((event) => event.type === "session.reasoning.ended.1")).toHaveLength(1)
+})
+
+test("empty pre-tool fragment stays open when displayTool.start arrives before any delta", async () => {
+  const { published, publisher } = capture()
+  await Effect.runPromise(publisher.publish(StreamEvent.reasoningStart({ id: "reasoning-0" })))
+  await Effect.runPromise(publisher.displayTool.start({ id: "call_1", name: "shell" }))
+  await Effect.runPromise(publisher.publish(StreamEvent.reasoningDelta({ id: "reasoning-0", text: "p1" })))
+  await Effect.runPromise(publisher.publish(StreamEvent.reasoningEnd({ id: "reasoning-0" })))
+
+  const reasoningStarts = published.filter((event) => event.type === "session.reasoning.started.1")
+  const reasoningEnds = published.filter((event) => event.type === "session.reasoning.ended.1")
+  expect(reasoningStarts).toHaveLength(1)
+  expect(reasoningEnds).toHaveLength(1)
+  expect(reasoningEnds[0]?.data).toMatchObject({ ordinal: 0, text: "p1" })
+})
+
+test("concurrent reasoning delta waits behind displayTool.start split so Started(1) follows Tool.Input.Started", async () => {
+  const endingStarted = await Effect.runPromise(Deferred.make<void>())
+  const releaseEnding = await Effect.runPromise(Deferred.make<void>())
+  const { published, publisher } = capture("anthropic", {
+    beforeReasoningEnded: Deferred.succeed(endingStarted, undefined).pipe(Effect.andThen(Deferred.await(releaseEnding))),
+  })
+
+  await Effect.runPromise(publisher.publish(StreamEvent.reasoningStart({ id: "reasoning-0" })))
+  await Effect.runPromise(publisher.publish(StreamEvent.reasoningDelta({ id: "reasoning-0", text: "p1" })))
+
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const startFiber = yield* Effect.forkChild(publisher.displayTool.start({ id: "call_1", name: "shell" }))
+      yield* Deferred.await(endingStarted)
+      const deltaFiber = yield* Effect.forkChild(
+        publisher.publish(StreamEvent.reasoningDelta({ id: "reasoning-0", text: "p2" })),
+      )
+      yield* Effect.yieldNow
+      yield* Deferred.succeed(releaseEnding, undefined)
+      yield* Fiber.join(startFiber)
+      yield* Fiber.join(deltaFiber)
+    }),
+  )
+
+  const order = published
+    .filter((event) => event.type.startsWith("session.reasoning.") || event.type === "session.tool.input.started.1")
+    .map((event) => event.type)
+  expect(order).toEqual([
+    "session.reasoning.started.1",
+    "session.reasoning.delta",
+    "session.reasoning.ended.1",
+    "session.tool.input.started.1",
+    "session.reasoning.started.1",
+    "session.reasoning.delta",
+  ])
 })
