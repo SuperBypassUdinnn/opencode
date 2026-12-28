@@ -18,6 +18,7 @@ import { SessionStep } from "@opencode/core/session/runner/step"
 import { SessionMessageTable, SessionTable } from "@opencode/core/session/sql"
 import { Snapshot } from "@opencode/core/snapshot"
 import { ToolOutput } from "@opencode/core/tool-output"
+import { SessionToolExecution } from "@opencode/core/session/tool-execution"
 import { SessionToolParts } from "@opencode/core/session/tool-parts"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Cause, Effect, Exit, Layer } from "effect"
@@ -54,7 +55,14 @@ const layers = (body: string) => {
   )
   return Layer.merge(
     AppNodeBuilder.build(
-      LayerNode.group([Database.node, Bus.node, SessionProjector.node, ToolOutput.node, SessionToolParts.node]),
+      LayerNode.group([
+        Database.node,
+        Bus.node,
+        SessionProjector.node,
+        ToolOutput.node,
+        SessionToolExecution.node,
+        SessionToolParts.node,
+      ]),
       [Bus.node.replace(Bus.configured({ persist: true }))],
     ),
     AI.layer.pipe(Layer.provide(http)),
