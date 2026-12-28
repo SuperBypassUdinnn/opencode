@@ -6,7 +6,7 @@ import type { Model } from "@opencode/schema/model"
 import type { RelativePath } from "@opencode/schema/schema"
 import type { Snapshot } from "@opencode/schema/snapshot"
 import type { TokenUsage } from "@opencode/schema/token-usage"
-import { Effect, Fiber, Iterable } from "effect"
+import { Effect, Fiber, Iterable, Semaphore } from "effect"
 import { isReadonlyArrayNonEmpty } from "effect/Array"
 import { Bus } from "../../bus.js"
 import { SessionEvent } from "../event.js"
@@ -128,6 +128,9 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
     malformed?: boolean
   }
   const tools = new Map<string, ToolState>()
+  // Serializes provider stream events and out-of-band displayStart calls so segment
+  // closure/reopen never interleaves ahead of Tool.Input.Started at Effect yield points.
+  const streamLock = Semaphore.makeUnsafe(1)
   const failureSnapshot = (tool: { readonly progress?: Tool.Metadata }, metadata?: Tool.Metadata) => {
     if (tool.progress === undefined) return metadata === undefined ? {} : { metadata }
     if (metadata === undefined) return { metadata: tool.progress }
@@ -261,13 +264,19 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
         yield* publishDelta(id)
       }
     })
-    return { start, append, end, flush, publishPending, has: (id: string) => chunks.has(id) }
+    const firstOpen = () => {
+      const entry = chunks.entries().next()
+      if (entry.done) return undefined
+      const [id, current] = entry.value
+      return { id, hasContent: current.values.some((value) => value.length > 0) }
+    }
+    return { start, append, end, flush, publishPending, firstOpen, has: (id: string) => chunks.has(id) }
   }
 
-  const contentFragments = (
+  const makeContentBase = (
     name: string,
     events: typeof SessionEvent.Text | typeof SessionEvent.Reasoning,
-    published?: (value: string) => void,
+    onDelta?: (value: string) => void,
   ) =>
     fragments(
       name,
@@ -289,12 +298,108 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
             ordinal,
             delta: value,
           })
-          published?.(value)
+          onDelta?.(value)
         }),
       true,
     )
-  const text = contentFragments("text", SessionEvent.Text, (value) => LiveText.append(assistantMessageID, value))
-  const reasoning = contentFragments("reasoning", SessionEvent.Reasoning)
+
+  const textBase = makeContentBase("text", SessionEvent.Text, (value) => LiveText.append(assistantMessageID, value))
+  const reasoningBase = makeContentBase("reasoning", SessionEvent.Reasoning)
+
+  // Deltas are batched, but block starts are not. Publishing held deltas first keeps each
+  // block's content ahead of the next block, so the published order matches the model's.
+  const publishPendingDeltas = Effect.fnUntraced(function* () {
+    yield* textBase.publishPending()
+    yield* reasoningBase.publishPending()
+  })
+
+  const contentFragments = (
+    base: ReturnType<typeof makeContentBase>,
+    events: typeof SessionEvent.Text | typeof SessionEvent.Reasoning,
+    hooks?: {
+      readonly onStarted?: () => void
+      readonly onClosed?: () => void
+    },
+  ) => {
+    let waitingReopen: string | undefined
+    const splitIds = new Set<string>()
+    const emitStarted = Effect.fnUntraced(function* (id: string, eventNative?: SessionMessage.Native) {
+      const ordinal = yield* base.start(id, eventNative)
+      yield* publishPendingDeltas()
+      if (events === SessionEvent.Text) {
+        yield* bus.publish(SessionEvent.Text.Started, {
+          sessionID: input.sessionID,
+          assistantMessageID: yield* startAssistant(),
+          ordinal,
+        })
+      } else {
+        yield* bus.publish(SessionEvent.Reasoning.Started, {
+          sessionID: input.sessionID,
+          assistantMessageID: yield* startAssistant(),
+          ordinal,
+          native: eventNative,
+        })
+      }
+      hooks?.onStarted?.()
+      return ordinal
+    })
+    const open = Effect.fnUntraced(function* (id: string, eventNative?: SessionMessage.Native) {
+      if (waitingReopen === id) waitingReopen = undefined
+      splitIds.delete(id)
+      return yield* emitStarted(id, eventNative)
+    })
+    const append = Effect.fnUntraced(function* (id: string, value: string, eventNative?: SessionMessage.Native) {
+      if (!base.has(id) && waitingReopen === id) {
+        // Defer reopening until non-empty content arrives so post-split empty deltas
+        // do not leave blank parts behind.
+        if (value.length === 0) return -1
+        waitingReopen = undefined
+        yield* emitStarted(id, eventNative)
+      }
+      return yield* base.append(id, value, eventNative)
+    })
+    const end = Effect.fnUntraced(function* (id: string, eventNative?: SessionMessage.Native, value?: string) {
+      if (!base.has(id) && waitingReopen === id) {
+        waitingReopen = undefined
+        splitIds.delete(id)
+        hooks?.onClosed?.()
+        return undefined
+      }
+      const wasSplit = splitIds.delete(id)
+      // Once split across a tool boundary, ignore any upstream full-text override so
+      // pre-tool content is not duplicated in the post-tool segment.
+      yield* base.end(id, eventNative, wasSplit ? undefined : value)
+      hooks?.onClosed?.()
+      return undefined
+    })
+    const split = Effect.fnUntraced(function* () {
+      const active = base.firstOpen()
+      if (!active || !active.hasContent) return
+      yield* base.end(active.id)
+      waitingReopen = active.id
+      splitIds.add(active.id)
+      hooks?.onClosed?.()
+    })
+    const flush = Effect.fnUntraced(function* () {
+      waitingReopen = undefined
+      splitIds.clear()
+      yield* base.flush()
+    })
+    return {
+      start: open,
+      append,
+      end,
+      split,
+      flush,
+      publishPending: base.publishPending,
+      has: base.has,
+    }
+  }
+  const text = contentFragments(textBase, SessionEvent.Text, {
+    onStarted: () => LiveText.set(assistantMessageID, ""),
+    onClosed: () => LiveText.clear(assistantMessageID),
+  })
+  const reasoning = contentFragments(reasoningBase, SessionEvent.Reasoning)
   const toolInput = fragments("tool input", (id, value) =>
     Effect.gen(function* () {
       const tool = tools.get(id)
@@ -309,13 +414,6 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
       })
     }),
   )
-
-  // Deltas are batched, but block starts are not. Publishing held deltas first keeps each
-  // block's content ahead of the next block, so the published order matches the model's.
-  const publishPendingDeltas = Effect.fnUntraced(function* () {
-    yield* text.publishPending()
-    yield* reasoning.publishPending()
-  })
 
   const flushFragments = Effect.fnUntraced(function* () {
     yield* text.flush()
@@ -464,46 +562,34 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
     (error: SessionError.Error, scope: "hosted" | "all" | "uncalled" = "all") => failTools(error, scope),
   )
 
-  const publish = Effect.fnUntraced(function* (event: StreamEvent) {
-    if (beginsOutput(event)) yield* firstToken()
-    switch (event.type) {
-      case "text-start":
-        outputStarted = true
-        const startedTextOrdinal = yield* text.start(event.id, native(event.native))
-        yield* publishPendingDeltas()
-        yield* bus.publish(SessionEvent.Text.Started, {
-          sessionID: input.sessionID,
-          assistantMessageID: yield* startAssistant(),
-          ordinal: startedTextOrdinal,
-        })
-        LiveText.set(assistantMessageID, "")
-        return
-      case "text-delta":
-        if (event.text.trim() !== "") hasText = true
-        yield* text.append(event.id, event.text, native(event.native))
-        return
-      case "text-end":
-        if (event.text !== undefined && event.text.trim() !== "") hasText = true
-        yield* text.end(event.id, native(event.native), event.text)
-        LiveText.clear(assistantMessageID)
-        return
-      case "reasoning-start":
-        outputStarted = true
-        const startedReasoningOrdinal = yield* reasoning.start(event.id, native(event.native))
-        yield* publishPendingDeltas()
-        yield* bus.publish(SessionEvent.Reasoning.Started, {
-          sessionID: input.sessionID,
-          assistantMessageID: yield* startAssistant(),
-          ordinal: startedReasoningOrdinal,
-          native: native(event.native),
-        })
-        return
-      case "reasoning-delta":
-        yield* reasoning.append(event.id, event.text, native(event.native))
-        return
-      case "reasoning-end":
-        yield* reasoning.end(event.id, native(event.native), event.text)
-        return
+  const publish = (event: StreamEvent): Effect.Effect<void> =>
+    Effect.uninterruptible(
+      Semaphore.withPermit(streamLock)(
+        Effect.gen(function* () {
+          if (beginsOutput(event)) yield* firstToken()
+          switch (event.type) {
+            case "text-start":
+              outputStarted = true
+              yield* text.start(event.id, native(event.native))
+              return
+            case "text-delta":
+              if (event.text.trim() !== "") hasText = true
+              yield* text.append(event.id, event.text, native(event.native))
+              return
+            case "text-end":
+              if (event.text !== undefined && event.text.trim() !== "") hasText = true
+              yield* text.end(event.id, native(event.native), event.text)
+              return
+            case "reasoning-start":
+              outputStarted = true
+              yield* reasoning.start(event.id, native(event.native))
+              return
+            case "reasoning-delta":
+              yield* reasoning.append(event.id, event.text, native(event.native))
+              return
+            case "reasoning-end":
+              yield* reasoning.end(event.id, native(event.native), event.text)
+              return
       case "tool-input-start":
         outputStarted = true
         yield* startToolInput(event)
@@ -615,7 +701,9 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
         }
         return
     }
-  }, Effect.uninterruptible)
+        }),
+      ),
+    )
 
   const progress = Effect.fnUntraced(function* (id: string, update: Tool.Metadata) {
     const tool = tools.get(id)
@@ -659,42 +747,51 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
    * are tracked in the same `tools` map so the settlement sweeps settle them
    * coherently, but they never drive a continuation step.
    */
-  const displayStart = Effect.fnUntraced(function* (event: {
+  const displayStart = (event: {
     readonly id: string
     readonly name: string
     readonly input?: Record<string, unknown> | undefined
-  }) {
-    const existing = tools.get(event.id)
-    // An id already held by a provider tool call is refused, not overwritten.
-    if (existing) return existing.displayOnly === true
-    const tool: ToolState = {
-      name: event.name,
-      called: true,
-      settled: false,
-      providerExecuted: false,
-      displayOnly: true,
-    }
-    tools.set(event.id, tool)
-    yield* startAssistant()
-    yield* bus.publish(SessionEvent.Tool.Input.Started, {
-      sessionID: input.sessionID,
-      assistantMessageID,
-      id: event.id,
-      name: event.name,
-      displayOnly: true,
-    })
-    // `Called` folds the streaming part into its running state, which the
-    // terminal projections require; the arguments arrive complete from the
-    // host, so no input fragments are streamed.
-    yield* bus.publish(SessionEvent.Tool.Called, {
-      sessionID: input.sessionID,
-      assistantMessageID,
-      id: event.id,
-      input: event.input ?? {},
-      executed: false,
-    })
-    return true
-  })
+  }): Effect.Effect<boolean> =>
+    Effect.uninterruptible(
+      Semaphore.withPermit(streamLock)(
+        Effect.gen(function* () {
+          const existing = tools.get(event.id)
+          // An id already held by a provider tool call is refused, not overwritten.
+          if (existing) return existing.displayOnly === true
+          const tool: ToolState = {
+            name: event.name,
+            called: true,
+            settled: false,
+            providerExecuted: false,
+            displayOnly: true,
+          }
+          tools.set(event.id, tool)
+          yield* startAssistant()
+          // Close any non-empty open content segment before inserting the tool part so
+          // later deltas carrying the same upstream id open a fresh ordinal beneath it.
+          yield* text.split()
+          yield* reasoning.split()
+          yield* bus.publish(SessionEvent.Tool.Input.Started, {
+            sessionID: input.sessionID,
+            assistantMessageID,
+            id: event.id,
+            name: event.name,
+            displayOnly: true,
+          })
+          // `Called` folds the streaming part into its running state, which the
+          // terminal projections require; the arguments arrive complete from the
+          // host, so no input fragments are streamed.
+          yield* bus.publish(SessionEvent.Tool.Called, {
+            sessionID: input.sessionID,
+            assistantMessageID,
+            id: event.id,
+            input: event.input ?? {},
+            executed: false,
+          })
+          return true
+        }),
+      ),
+    )
 
   const displayComplete = Effect.fnUntraced(function* (event: {
     readonly id: string
