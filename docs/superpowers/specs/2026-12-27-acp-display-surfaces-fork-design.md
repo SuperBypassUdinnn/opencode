@@ -1,6 +1,6 @@
 # ACP Display Surfaces in the Fork — Design Spec
 
-Status: Phase 1 delivered; Phase 2a delivered; Phase 2b delivered (live acceptance pending, owner-driven)
+Status: Phase 1 delivered; Phase 2a delivered; Phase 2b delivered (live-verified); Phase 2c delivered (live-verified)
 Date: 2026-12-27
 Repository: personal fork `opencode` (branch `dev`; fork-only strategy, no upstream PRs from this work)
 Origin: re-evaluation of the parked ask_question workstream plus native tool display, now enabled by fork-local core changes. Contract sources: upstream issues anomalyco/opencode #73708 (Plugin API for display-only tool parts from external agent runtimes) and #70022 (metadata on provider-executed tool results, so ACP agents can show edit/write diff views) — both filed by the owner. Implementation baseline: the owner's proof-of-concept patch `~/.local/state/opencode-work/acp-tool-parts/core-route3.patch` (2026-12-18, 760 lines), whose architecture this spec adopts.
@@ -168,14 +168,14 @@ Feed the existing TUI edit card the shape it already renders: `metadata = { file
 
 
 
-## 8. Phase 2c: minimal edit diffs and per-session agy workdir
+## 10. Phase 2c: minimal edit diffs and per-session agy workdir
 
 Owner-approved 2026-12-28 (P-20261228-01 in the config-repo proposal ledger;
 implemented in `opencode-antigravity-acp`). Phase 2b pinned the edit patch as
 a whole-file single hunk ("no diff library"); live acceptance
 (`ses_d4651cdbbffe3bUntlLp0Brrm7`) showed two gaps this phase closes.
 
-### 8.1 Minimal edit diffs
+### 10.1 Minimal edit diffs
 
 Revise §5.2 #2: the patch is built from a real minimal line diff between
 `oldText` and `newText` (LCS dynamic programming, still no external diff
@@ -189,7 +189,7 @@ forms (`--- a/<relativePath>` / `+++ b/<relativePath>`) and the added-file
 (`@@ -0,0 +1,N @@`) and deleted-file (`@@ -1,N +0,0 @@`) shapes stay as in
 Phase 2b.
 
-### 8.2 Per-session agy workdir
+### 10.2 Per-session agy workdir
 
 `session/new` accepts a per-session `cwd` (probe 2026-12-28,
 `~/.local/state/opencode-work/acp-phase2c-probe/`: agy reports the requested
@@ -201,7 +201,7 @@ process cwd stays the plugin host location and profile/env isolation is
 untouched. Sessions without a resolvable directory (or hosts without the
 session surface) keep today's behavior — fail-open.
 
-### 8.3 Verification
+### 10.3 Verification
 
 - Plugin unit tests: minimal-hunk construction (single-line change yields a
   one-line hunk with true counts), added/deleted files, identical texts
@@ -210,3 +210,9 @@ session surface) keep today's behavior — fail-open.
 - Full plugin pipeline PASS; owner-run live acceptance: a 1-line edit renders
   a minimal hunk, and agy creates files inside the session's project
   directory in a non-plugin-project session.
+
+Acceptance note (2026-12-28): delivered in `opencode-antigravity-acp` PR #65
+(merged `82462a0`, after PR #58/#60/#61/#64). Post-merge CI PASS; owner-run
+live acceptance PASS in a foreign project (1-line edit rendered minimal hunk
+`@@ -7,7 +7,7 @@` with 1 addition / 1 deletion, and agy created files inside
+the session's project directory). `dist/` rebuilt from `main`.
