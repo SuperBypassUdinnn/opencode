@@ -25,6 +25,7 @@ import { Model } from "../model.js"
 import { Mcp } from "../mcp/index.js"
 import { Session } from "../session.js"
 import { InstructionEntry } from "../session/instruction-entry.js"
+import { SessionToolExecution } from "../session/tool-execution.js"
 import { SessionToolParts } from "../session/tool-parts.js"
 import { PersistentPty } from "../persistent-pty.js"
 import { Provider } from "../provider.js"
@@ -71,6 +72,7 @@ export const makeFactory = Effect.fn("PluginHost.makeFactory")(function* (plugin
   const mcp = yield* Mcp.Service
   const environment = yield* Environment.Service
   const forms = yield* Form.Service
+  const toolExecution = yield* SessionToolExecution.Service
   const toolParts = yield* SessionToolParts.Service
   const location = yield* Location.Service
   const reference = yield* Reference.Service
@@ -144,6 +146,26 @@ export const makeFactory = Effect.fn("PluginHost.makeFactory")(function* (plugin
           info.sessionID === sessionID ? Effect.succeed(info) : Effect.fail(new Form.NotFoundError({ id: formID })),
         ),
       )
+
+  // External tool execution runs on the active step of the Session's
+  // Location, like the HTTP routes resolve a Session's services.
+  const sessionToolExecution = <A, E, R>(
+    sessionID: string,
+    use: (execution: SessionToolExecution.Interface, id: Session.ID) => Effect.Effect<A, E, R>,
+  ) =>
+    Schema.decodeUnknownEffect(Session.ID)(sessionID).pipe(
+      Effect.flatMap((id) =>
+        sessions.get(id).pipe(
+          Effect.flatMap((session) =>
+            isCurrentLocation(session.location)
+              ? use(toolExecution, id)
+              : Effect.flatMap(SessionToolExecution.Service, (execution) => use(execution, id)).pipe(
+                  Effect.provide(locations.get(session.location)),
+                ),
+          ),
+        ),
+      ),
+    )
 
   // Display-only tool parts publish onto the active step of the Session's
   // Location, like the HTTP routes resolve a Session's services.
@@ -704,6 +726,21 @@ export const makeFactory = Effect.fn("PluginHost.makeFactory")(function* (plugin
             ),
           ),
       },
+      tool: {
+        execute: (input) =>
+          sessionToolExecution(input.sessionID, (execution, id) =>
+            execution.active(id).pipe(
+              Effect.flatMap((entry) =>
+                entry.execute({
+                  tool: input.tool,
+                  input: input.input,
+                  ...(input.callID === undefined ? {} : { callID: input.callID }),
+                }),
+              ),
+            ),
+          ),
+        definitions: () => tools.definitions(),
+      },
       toolPart: {
         start: (input) =>
           sessionToolParts(input.sessionID, (parts, id) =>
@@ -795,6 +832,7 @@ export const requirements = LayerNode.group([
   PluginHooks.node,
   Session.node,
   InstructionEntry.node,
+  SessionToolExecution.node,
   SessionToolParts.node,
   PersistentPty.node,
   LocationServiceMap.node,
