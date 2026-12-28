@@ -58,7 +58,10 @@ export function contextUsage(
   const promptTokens =
     Math.max(0, last.tokens.input) + Math.max(0, last.tokens.cache.read) + Math.max(0, last.tokens.cache.write)
   const runningWithoutCache =
-    last.time.completed === undefined && last.tokens.cache.read <= 0 && last.tokens.cache.write <= 0
+    last.time !== undefined &&
+    last.time.completed === undefined &&
+    last.tokens.cache.read <= 0 &&
+    last.tokens.cache.write <= 0
   const hasCacheSupport =
     !runningWithoutCache &&
     (last.tokens.cache.read > 0 ||

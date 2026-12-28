@@ -176,3 +176,29 @@ test("contextUsage suppresses cold-start cache warnings on running steps with un
     coldStart: false,
   })
 })
+
+test("contextUsage preserves cold-start detection when message time is omitted", () => {
+  const withoutTime = {
+    id: "msg_legacy",
+    type: "assistant",
+    agent: "build",
+    model: { providerID: "opencode", id: "deepseek-v4.1-flash" },
+    content: [],
+    tokens: { input: 5_000, output: 50, reasoning: 0, cache: { read: 0, write: 0 } },
+  } as unknown as SessionMessageAssistant
+
+  expect(
+    contextUsage([withoutTime], [
+      {
+        providerID: "opencode",
+        id: "deepseek-v4.1-flash",
+        limit: { context: 128_000 },
+        cost: [{ input: 0.12, output: 0.48, cache: { read: 0.0024, write: 0 } }],
+      } as never,
+    ]),
+  ).toMatchObject({
+    tokens: 5_050,
+    cacheHitPercent: 0,
+    coldStart: true,
+  })
+})
