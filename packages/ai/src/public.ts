@@ -61,6 +61,7 @@ export {
   StepFinish,
   Finish,
   MediaEvent,
+  UsageEvent,
   RawEvent,
   StreamEvent,
   HttpContext,

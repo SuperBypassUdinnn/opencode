@@ -57,14 +57,17 @@ export function contextUsage(
   const model = models?.find((model) => model.providerID === last.model.providerID && model.id === last.model.id)
   const promptTokens =
     Math.max(0, last.tokens.input) + Math.max(0, last.tokens.cache.read) + Math.max(0, last.tokens.cache.write)
+  const runningWithoutCache =
+    last.time.completed === undefined && last.tokens.cache.read <= 0 && last.tokens.cache.write <= 0
   const hasCacheSupport =
-    last.tokens.cache.read > 0 ||
-    last.tokens.cache.write > 0 ||
-    messages.some(
-      (message) =>
-        message.type === "assistant" && ((message.tokens?.cache.read ?? 0) > 0 || (message.tokens?.cache.write ?? 0) > 0),
-    ) ||
-    Boolean(model?.cost?.some((tier) => tier.cache.read > 0 || tier.cache.write > 0))
+    !runningWithoutCache &&
+    (last.tokens.cache.read > 0 ||
+      last.tokens.cache.write > 0 ||
+      messages.some(
+        (message) =>
+          message.type === "assistant" && ((message.tokens?.cache.read ?? 0) > 0 || (message.tokens?.cache.write ?? 0) > 0),
+      ) ||
+      Boolean(model?.cost?.some((tier) => tier.cache.read > 0 || tier.cache.write > 0)))
   const cacheHitPercent = hasCacheSupport ? SessionTurn.cacheHitPercent(last.tokens) : undefined
   return {
     tokens,

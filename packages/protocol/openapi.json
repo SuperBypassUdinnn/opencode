@@ -11523,6 +11523,7 @@
                     "session.step.started",
                     "session.step.first-token",
                     "session.step.streamed",
+                    "session.step.usage",
                     "session.step.ended",
                     "session.step.failed",
                     "session.text.started",
@@ -11640,6 +11641,7 @@
                           "session.step.started",
                           "session.step.first-token",
                           "session.step.streamed",
+                          "session.step.usage",
                           "session.step.ended",
                           "session.step.failed",
                           "session.text.started",
@@ -29624,6 +29626,9 @@
           "executed": {
             "type": "boolean"
           },
+          "displayOnly": {
+            "type": "boolean"
+          },
           "native": {
             "$ref": "#/components/schemas/Session.Message.Native"
           },
@@ -32288,6 +32293,9 @@
           },
           {
             "$ref": "#/components/schemas/session.step.streamed"
+          },
+          {
+            "$ref": "#/components/schemas/session.step.usage"
           },
           {
             "$ref": "#/components/schemas/session.step.ended"
@@ -36746,6 +36754,45 @@
         "required": ["id", "created", "type", "durable", "data"],
         "additionalProperties": false
       },
+      "session.step.usage": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Event.ID"
+          },
+          "created": {
+            "type": "number"
+          },
+          "metadata": {
+            "type": "object"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["session.step.usage"]
+          },
+          "location": {
+            "$ref": "#/components/schemas/Location.Ref"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "sessionID": {
+                "$ref": "#/components/schemas/Session.ID"
+              },
+              "assistantMessageID": {
+                "$ref": "#/components/schemas/Session.Message.ID"
+              },
+              "tokens": {
+                "$ref": "#/components/schemas/TokenUsage.Info"
+              }
+            },
+            "required": ["sessionID", "assistantMessageID", "tokens"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["id", "created", "type", "data"],
+        "additionalProperties": false
+      },
       "session.synthetic": {
         "type": "object",
         "properties": {
@@ -37316,6 +37363,9 @@
               },
               "name": {
                 "type": "string"
+              },
+              "displayOnly": {
+                "type": "boolean"
               }
             },
             "required": ["sessionID", "assistantMessageID", "id", "name"],

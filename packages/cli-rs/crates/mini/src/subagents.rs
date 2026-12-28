@@ -1132,6 +1132,7 @@ fn tool_part(
         id: id.to_owned(),
         name,
         executed: None,
+        display_only: None,
         native: None,
         state,
         time,

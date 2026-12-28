@@ -489,6 +489,16 @@ pub struct MediaEvent {
     pub native: Option<NativeMetadata>,
 }
 
+/// Stream event payload for progressive mid-turn usage.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UsageEvent {
+    /// Token, modality, or billing usage reported so far.
+    pub usage: Usage,
+    /// Provider-native metadata returned by or replayed to the provider.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub native: Option<NativeMetadata>,
+}
+
 /// Stream event payload for raw.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RawEvent {
@@ -531,6 +541,8 @@ pub enum StreamEvent {
     ToolResult(ToolResultEvent),
     /// Media variant.
     Media(MediaEvent),
+    /// Progressive usage variant.
+    Usage(UsageEvent),
     /// Step finish variant.
     StepFinish(StepFinishEvent),
     /// Finish variant.
@@ -568,6 +580,14 @@ impl StreamEvent {
     pub fn as_finish(&self) -> Option<&FinishEvent> {
         match self {
             Self::Finish(e) => Some(e),
+            _ => None,
+        }
+    }
+
+    /// Return the progressive usage event if this event is [`StreamEvent::Usage`].
+    pub fn as_usage(&self) -> Option<&UsageEvent> {
+        match self {
+            Self::Usage(e) => Some(e),
             _ => None,
         }
     }

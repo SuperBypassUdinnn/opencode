@@ -254,10 +254,12 @@ pub fn usage(
         .rposition(|message| matches!(message, SessionMessageInfo::Compaction(SessionMessageCompaction::Completed(_))))
         .map_or(0, |index| index + 1);
     let found = messages[start..end].iter().enumerate().rev().find_map(|(index, message)| match message {
-        SessionMessageInfo::Assistant(message) => Some((start + index, &message.model, message.tokens.as_ref()?)),
+        SessionMessageInfo::Assistant(message) => {
+            Some((start + index, &message.model, message.tokens.as_ref()?, message.time.completed.is_none()))
+        }
         _ => None,
     });
-    let Some((index, model, tokens)) = found else { return (None, start) };
+    let Some((index, model, tokens, running)) = found else { return (None, start) };
     let total = tokens.input + tokens.output + tokens.reasoning + tokens.cache.read + tokens.cache.write;
     if !total.is_finite() || total <= 0.0 {
         return (None, index);
@@ -269,10 +271,13 @@ pub fn usage(
         let ratio = total / context as f64 * 100.0;
         ratio.is_finite().then(|| ratio.round() as i64)
     });
-    let has_cache_support = tokens.cache.read > 0.0
-        || tokens.cache.write > 0.0
-        || messages.iter().any(has_cache_tokens)
-        || model.is_some_and(|model| model.cost.iter().any(|tier| tier.cache.read > 0.0 || tier.cache.write > 0.0));
+    let running_without_cache = running && tokens.cache.read <= 0.0 && tokens.cache.write <= 0.0;
+    let has_cache_support = !running_without_cache
+        && (tokens.cache.read > 0.0
+            || tokens.cache.write > 0.0
+            || messages.iter().any(has_cache_tokens)
+            || model
+                .is_some_and(|model| model.cost.iter().any(|tier| tier.cache.read > 0.0 || tier.cache.write > 0.0)));
     let cache_hit =
         has_cache_support.then(|| cache_hit_percent(tokens.input, tokens.cache.read, tokens.cache.write)).flatten();
     let cold_start = has_cache_support && cache_hit.is_some() && tokens.cache.read <= 0.0;
@@ -295,6 +300,7 @@ fn mark(message: &SessionMessageInfo) -> u64 {
         SessionMessageInfo::Assistant(message) => {
             2.hash(&mut hasher);
             (&message.model.provider_id, &message.model.id).hash(&mut hasher);
+            message.time.completed.is_none().hash(&mut hasher);
             if let Some(tokens) = &message.tokens {
                 let counts = [tokens.input, tokens.output, tokens.reasoning, tokens.cache.read, tokens.cache.write];
                 counts.map(f64::to_bits).hash(&mut hasher);

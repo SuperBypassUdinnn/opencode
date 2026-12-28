@@ -37,7 +37,7 @@ impl ResponseFold {
         if matches!(event, StreamEvent::Raw(_)) {
             return;
         }
-        if !matches!(event, StreamEvent::StepStart(_)) {
+        if !matches!(event, StreamEvent::StepStart(_) | StreamEvent::Usage(_)) {
             self.saw_non_step_start = true;
         }
         match event {
@@ -95,6 +95,9 @@ impl ResponseFold {
                     native: ev.native,
                 }));
             }
+            StreamEvent::Usage(ev) => {
+                self.usage = Some(ev.usage);
+            }
             StreamEvent::StepFinish(ev) => {
                 if ev.usage.is_some() {
                     self.usage = ev.usage;
@@ -122,7 +125,7 @@ impl ResponseFold {
         if matches!(event, StreamEvent::Raw(_)) {
             return;
         }
-        if !matches!(event, StreamEvent::StepStart(_)) {
+        if !matches!(event, StreamEvent::StepStart(_) | StreamEvent::Usage(_)) {
             self.saw_non_step_start = true;
         }
         match event {
@@ -180,6 +183,9 @@ impl ResponseFold {
                     cache: None,
                     native: ev.native.clone(),
                 }));
+            }
+            StreamEvent::Usage(ev) => {
+                self.usage = Some(ev.usage.clone());
             }
             StreamEvent::StepFinish(ev) => {
                 if ev.usage.is_some() {
