@@ -39,6 +39,7 @@ import { StepFailedError } from "../error.js"
 import { SessionRunnerRetry } from "./retry.js"
 import { SessionStep } from "./step.js"
 import { LiveUsage } from "./live-usage.js"
+import { SessionToolExecution } from "../tool-execution.js"
 import { SessionToolParts } from "../tool-parts.js"
 import { PersistentPty } from "../../persistent-pty/index.js"
 import { ToolOutput } from "../../tool-output.js"
@@ -637,6 +638,7 @@ export const node = makeLocationNode({
     ServerHandoff.node,
     CodeModeRepl.node,
     ToolOutput.node,
+    SessionToolExecution.node,
     SessionToolParts.node,
     Database.node,
   ],

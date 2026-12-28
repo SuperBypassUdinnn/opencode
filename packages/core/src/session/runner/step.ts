@@ -4,6 +4,8 @@ import { AI, AIError, type LLMRequest, type ToolCall } from "@opencode/ai/effect
 import type { Agent } from "@opencode/schema/agent"
 import { Cause, Clock, Context, Data, Deferred, Effect, Exit, Fiber, Option, Stream } from "effect"
 import { SessionError } from "@opencode/schema/session-error"
+import { Identifier } from "@opencode/schema/identifier"
+import { isRecord } from "@opencode/util/record"
 import { Bus } from "../../bus.js"
 import { Snapshot } from "../../snapshot.js"
 import { Tool } from "../../tool.js"
@@ -14,6 +16,7 @@ import { SessionMessage } from "../message.js"
 import { SessionModelRequest } from "../model-request.js"
 import { SessionSchema } from "../schema.js"
 import { legacyNames, toSessionError } from "../to-session-error.js"
+import { SessionToolExecution } from "../tool-execution.js"
 import { SessionToolParts } from "../tool-parts.js"
 import { SessionUsage } from "../usage.js"
 import { SessionRunnerModel } from "./model.js"
@@ -81,6 +84,7 @@ export const make = Effect.gen(function* () {
   const snapshots = yield* Snapshot.Service
   const toolOutput = yield* ToolOutput.Service
   const toolParts = yield* SessionToolParts.Service
+  const toolExecution = yield* SessionToolExecution.Service
 
   const attempt = Effect.fn("SessionStep.attempt")(function* (input: Input) {
     // The start snapshot only has to exist before local tools run, which cannot happen before Step.Started,
@@ -122,12 +126,14 @@ export const make = Effect.gen(function* () {
       readonly fiber: Fiber.Fiber<void, SessionModelRequest.InteractionError>
       readonly cancel: Cancel
     }> = []
+    const externalCancels = new Set<Cancel>()
     const interruptTools = Effect.suspend(() => Fiber.interruptAll(toolRuns.map((run) => run.fiber)))
     // A user's stop asks each tool awaiting `cancel` to stop and settle its own call, and interrupts every other
     // tool. A tool that does not settle in time is interrupted too. Teardown interrupts every tool.
     const stopTools = Effect.suspend(() => {
       // A reloaded Location still serves the steps that borrow it, so its tools can stop on their own too.
       const user = input.interruption?.() === "user"
+      for (const cancel of Array.from(externalCancels)) cancel.trigger()
       const immediate = toolRuns.flatMap((run) => (user && run.cancel.trigger() ? [] : [run.fiber]))
       return Fiber.interruptAll(immediate).pipe(
         Effect.andThen(Fiber.awaitAll(toolRuns.map((run) => run.fiber)).pipe(Effect.timeoutOption(COOPERATIVE_STOP))),
@@ -149,6 +155,92 @@ export const make = Effect.gen(function* () {
         cancel: cancel.effect,
       })
     }
+    const executeExternal = Effect.fn("SessionStep.executeExternal")(function* (
+      exec: SessionToolExecution.ExecuteInput,
+    ): Effect.fn.Return<SessionToolExecution.ExecuteResult> {
+      const callID = Tool.CallID.make(exec.callID ?? `call_${Identifier.ascending()}`)
+      if (input.lastStep && exec.tool !== input.endsTurnTool) {
+        return {
+          status: "error",
+          callID,
+          error: { message: "Tools are disabled on the last step.", type: "tool.execution" },
+        }
+      }
+      const started = yield* publisher.displayTool.start({
+        id: callID,
+        name: exec.tool,
+        input: isRecord(exec.input) ? exec.input : { value: exec.input },
+      })
+      if (!started) {
+        return {
+          status: "error",
+          callID,
+          error: { message: `Tool call id is already in use: ${callID}`, type: "tool.execution" },
+        }
+      }
+      const cancel = makeCancel()
+      externalCancels.add(cancel)
+      return yield* Effect.gen(function* () {
+        return yield* input.prepared
+          .executeTool({
+            sessionID: input.sessionID,
+            agent: input.agent,
+            messageID: input.assistantMessageID,
+            call: { type: "tool-call", id: callID, name: exec.tool, input: exec.input },
+            progress: (update) => publisher.progress(callID, update),
+            cancel: cancel.effect,
+          })
+          .pipe(
+            Effect.flatMap(toolOutput.truncate),
+            Effect.matchEffect({
+              onFailure: (error) =>
+                Effect.gen(function* () {
+                  const failure =
+                    error._tag === "Tool.Error"
+                      ? toSessionError(error)
+                      : {
+                          type: "aborted",
+                          message: classifyInteraction(error, input.isLocationClosed()).message,
+                        }
+                  const message = yield* ToolOutput.truncateText(toolOutput, failure.message)
+                  const metadata = error._tag === "Tool.Error" ? error.metadata : undefined
+                  yield* publisher.failTool(callID, { ...failure, message }, metadata)
+                  return {
+                    status: "error" as const,
+                    callID,
+                    error: { message, type: failure.type },
+                    ...(metadata === undefined ? {} : { metadata }),
+                  }
+                }),
+              onSuccess: (result) =>
+                publisher.displayTool
+                  .completeContent({
+                    id: callID,
+                    content: result.content,
+                    ...(result.metadata === undefined ? {} : { metadata: result.metadata }),
+                  })
+                  .pipe(
+                    Effect.as({
+                      status: "completed" as const,
+                      callID,
+                      content: result.content,
+                      ...(result.output === undefined ? {} : { output: result.output }),
+                      ...(result.metadata === undefined ? {} : { metadata: result.metadata }),
+                    }),
+                  ),
+            }),
+          )
+      }).pipe(Effect.ensuring(Effect.sync(() => void externalCancels.delete(cancel))))
+    })
+    yield* toolExecution.register(input.sessionID, {
+      assistantMessageID: input.assistantMessageID,
+      execute: executeExternal,
+    })
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        for (const cancel of Array.from(externalCancels)) cancel.trigger()
+      }),
+    )
 
     // Provider and tool fibers retain per-source order without a shared writer queue.
     // A local execution starts only after its Tool.Called publication completes.

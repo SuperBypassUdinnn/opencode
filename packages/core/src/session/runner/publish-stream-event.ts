@@ -818,6 +818,28 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
     return true
   })
 
+  const displayCompleteContent = Effect.fnUntraced(function* (event: {
+    readonly id: string
+    readonly content: ReadonlyArray<Tool.Content>
+    readonly metadata?: Tool.Metadata | undefined
+  }) {
+    const tool = tools.get(event.id)
+    if (!tool?.displayOnly || tool.settled) return false
+    if (!isReadonlyArrayNonEmpty(event.content))
+      return yield* Effect.die(new Error(`Tool execution has no content: ${event.id}`))
+    tool.settled = true
+    LiveToolMetadata.clear(assistantMessageID, event.id)
+    yield* bus.publish(SessionEvent.Tool.Success, {
+      sessionID: input.sessionID,
+      assistantMessageID,
+      id: event.id,
+      content: event.content,
+      ...(event.metadata === undefined ? {} : { metadata: event.metadata }),
+      executed: false,
+    })
+    return true
+  })
+
   const displayFail = Effect.fnUntraced(function* (event: { readonly id: string; readonly message: string }) {
     const tool = tools.get(event.id)
     if (!tool?.displayOnly || tool.settled) return false
@@ -850,6 +872,7 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
     displayTool: {
       start: displayStart,
       complete: displayComplete,
+      completeContent: displayCompleteContent,
       fail: displayFail,
     },
     failUnsettledDisplayTools,

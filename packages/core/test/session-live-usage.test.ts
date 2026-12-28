@@ -21,6 +21,7 @@ import { createStreamEventPublisher } from "@opencode/core/session/runner/publis
 import { SessionStep } from "@opencode/core/session/runner/step"
 import { SessionTable } from "@opencode/core/session/sql"
 import { SessionStore } from "@opencode/core/session/store"
+import { SessionToolExecution } from "@opencode/core/session/tool-execution"
 import { SessionToolParts } from "@opencode/core/session/tool-parts"
 import { Snapshot } from "@opencode/core/snapshot"
 import { ToolOutput } from "@opencode/core/tool-output"
@@ -162,6 +163,7 @@ const it = testEffect(
         SessionProjector.node,
         SessionStore.node,
         ToolOutput.node,
+        SessionToolExecution.node,
         SessionToolParts.node,
       ]),
       [Bus.node.replace(Bus.configured({ persist: true }))],
