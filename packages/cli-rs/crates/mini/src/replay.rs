@@ -1177,6 +1177,39 @@ impl Transcript {
                     ..Output::default()
                 }
             }
+            V2Event::SessionStepUsage(usage_event) => {
+                let tokens = &usage_event.data.tokens;
+                let total = tokens.input + tokens.output + tokens.reasoning + tokens.cache.read + tokens.cache.write;
+                let total_tokens = total as u64;
+                if !total.is_finite() || total_tokens == 0 {
+                    return Output::default();
+                }
+                let cache_hit = (tokens.cache.read > 0.0)
+                    .then(|| {
+                        opencode_tui_ui::locale::cache_hit_percent(tokens.input, tokens.cache.read, tokens.cache.write)
+                    })
+                    .flatten();
+                let step_usage = StepUsage { tokens: total_tokens, cache_hit_percent: cache_hit };
+                let next_cost = match self.session_cost {
+                    Some(session_cost) => Some(session_cost.max(self.fallback_cost.unwrap_or(0.0))),
+                    None => self.fallback_cost,
+                }
+                .filter(|cost| cost.is_finite() && *cost > 0.0);
+                self.last_usage = Some(step_usage);
+                Output {
+                    patch: Some(Patch {
+                        usage: Some(Some(Usage {
+                            tokens: step_usage.tokens,
+                            percent: None,
+                            cache_hit_percent: step_usage.cache_hit_percent,
+                            cost: next_cost,
+                        })),
+                        step_usage: true,
+                        ..Patch::default()
+                    }),
+                    ..Output::default()
+                }
+            }
             V2Event::SessionStepEnded(ended) => {
                 let data = &ended.data;
                 let tokens = &data.tokens;
@@ -1375,6 +1408,7 @@ impl Transcript {
                 id: id.to_owned(),
                 name,
                 executed: None,
+                display_only: None,
                 native: None,
                 state,
                 time,
@@ -1499,6 +1533,7 @@ impl Transcript {
             id: id.to_owned(),
             name: part.as_ref().map_or("tool".into(), |part| part.name.clone()),
             executed: None,
+            display_only: part.as_ref().and_then(|part| part.display_only),
             native,
             state,
             time: SessionMessageAssistantToolTime {
@@ -1524,6 +1559,7 @@ pub(crate) fn session_of(event: &V2Event) -> Option<&str> {
         V2Event::SessionReasoningDelta(event) => event.data.session_id.as_str(),
         V2Event::SessionReasoningEnded(event) => event.data.session_id.as_str(),
         V2Event::SessionUsageUpdated(event) => event.data.session_id.as_str(),
+        V2Event::SessionStepUsage(event) => event.data.session_id.as_str(),
         V2Event::SessionStepEnded(event) => event.data.session_id.as_str(),
         V2Event::SessionStepFailed(event) => event.data.session_id.as_str(),
         V2Event::SessionExecutionStarted(event) => event.data.session_id.as_str(),

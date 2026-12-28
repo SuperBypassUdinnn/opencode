@@ -601,6 +601,20 @@ describe("V2 mini transport", () => {
       },
     })
     events.push({
+      id: "evt_step_usage",
+      created: 1.5,
+      type: "session.step.usage",
+      data: {
+        sessionID: "ses_1",
+        assistantMessageID: "msg_assistant",
+        tokens: { input: 4_500, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      },
+    })
+    while (!ui.events.some((event) => event.type === "stream.patch" && event.patch.usage?.tokens === 4_500))
+      await Bun.sleep(0)
+    expect(ui.events).toContainEqual({ type: "stream.patch", patch: { usage: { tokens: 4_500, percent: 3 } } })
+
+    events.push({
       id: "evt_step_ended",
       created: 2,
       type: "session.step.ended",
@@ -614,7 +628,8 @@ describe("V2 mini transport", () => {
       },
     })
 
-    while (!ui.events.some((event) => event.type === "stream.patch" && event.patch.usage)) await Bun.sleep(0)
+    while (!ui.events.some((event) => event.type === "stream.patch" && event.patch.usage?.tokens === 7_508))
+      await Bun.sleep(0)
     expect(ui.events).toContainEqual({ type: "stream.patch", patch: { usage: { tokens: 7_508, percent: 5 } } })
 
     events.push({

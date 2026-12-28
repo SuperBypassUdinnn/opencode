@@ -1423,6 +1423,37 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
       }
       return
     }
+    if (event.type === "session.step.usage") {
+      const total =
+        event.data.tokens.input +
+        event.data.tokens.output +
+        event.data.tokens.reasoning +
+        event.data.tokens.cache.read +
+        event.data.tokens.cache.write
+      if (total > 0) {
+        const cacheHitPercent =
+          event.data.tokens.cache.read > 0 ? SessionTurn.cacheHitPercent(event.data.tokens) : undefined
+        const limit = state.stepModel ? input.contextLimit?.(state.stepModel) : undefined
+        state.lastUsage = {
+          tokens: total,
+          percent: limit ? Math.round((total / limit) * 100) : undefined,
+          cacheHitPercent,
+        }
+        const nextCost =
+          state.sessionCost !== undefined ? Math.max(state.sessionCost, state.fallbackCost ?? 0) : state.fallbackCost
+        write([], {
+          usage: {
+            tokens: state.lastUsage.tokens,
+            ...(state.lastUsage.percent !== undefined ? { percent: state.lastUsage.percent } : {}),
+            ...(state.lastUsage.cacheHitPercent !== undefined
+              ? { cacheHitPercent: state.lastUsage.cacheHitPercent }
+              : {}),
+            ...(nextCost !== undefined && nextCost > 0 ? { cost: nextCost } : {}),
+          },
+        })
+      }
+      return
+    }
     if (event.type === "session.step.ended") {
       const total =
         event.data.tokens.input +

@@ -321,7 +321,7 @@ pub use schema::events::{
     ReasoningEndEvent, ReasoningStartEvent, StepFinishEvent, StepStartEvent, StreamEvent,
     TextDeltaEvent, TextEndEvent, TextResponse, TextStartEvent, ToolCallEvent, ToolInputDeltaEvent,
     ToolInputEndEvent, ToolInputErrorEvent, ToolInputStartEvent, ToolResultEvent, Usage, UsageCost,
-    UsageCostSource, UsageFlow, VideoMeter,
+    UsageCostSource, UsageEvent, UsageFlow, VideoMeter,
 };
 pub use schema::finish::{FinishDetails, FinishReason, PartialResponse};
 pub use schema::ids::{ModelId, ProviderId};

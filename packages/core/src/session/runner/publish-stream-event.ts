@@ -18,6 +18,8 @@ import { contentFilterError } from "../to-session-error.js"
 import type { Tool } from "../../tool.js"
 import { LiveText } from "./live-text.js"
 import { LiveToolMetadata } from "./live-tool-metadata.js"
+import { LiveUsage } from "./live-usage.js"
+import { SessionUsage } from "../usage.js"
 import { HOSTED_JSON_RESULT_KEY } from "./to-llm-message.js"
 import { stringify } from "../../tool/runtime.js"
 
@@ -455,6 +457,7 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
       native: stepSettlement?.native,
       ...details,
     })
+    LiveUsage.clear(assistantMessageID)
   })
 
   const failUnsettledTools = Effect.fn("SessionRunner.failUnsettledTools")(
@@ -579,6 +582,19 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
             executed && event.result.type === "json"
               ? { ...providerNative, [HOSTED_JSON_RESULT_KEY]: true }
               : providerNative,
+        })
+        return
+      }
+      case "usage": {
+        const tokens = SessionUsage.tokens(event.usage)
+        const total = tokens.input + tokens.output + tokens.reasoning + tokens.cache.read + tokens.cache.write
+        if (total <= 0) return
+        const id = yield* startAssistant()
+        LiveUsage.set(id, tokens)
+        yield* bus.publish(SessionEvent.Step.Usage, {
+          sessionID: input.sessionID,
+          assistantMessageID: id,
+          tokens,
         })
         return
       }

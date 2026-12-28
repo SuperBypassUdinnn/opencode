@@ -1,6 +1,14 @@
-import type { JobInfo, SessionMessageInfo } from "@opencode/client"
+import type { JobInfo, SessionMessageAssistant, SessionMessageInfo } from "@opencode/client"
 import { describe, expect, test } from "bun:test"
-import { jobLabel, jobProgress, listedJobs, sessionFamily, ownedJobs, scriptLabel } from "../../src/util/session"
+import {
+  contextUsage,
+  jobLabel,
+  jobProgress,
+  listedJobs,
+  sessionFamily,
+  ownedJobs,
+  scriptLabel,
+} from "../../src/util/session"
 
 describe("util.session", () => {
   test("flattens nested subagents from any session in the family", () => {
@@ -124,4 +132,47 @@ test("jobProgress shows the share done, else the step the job names", () => {
   expect(jobProgress({ progress: 7, total: 5 })).toBe("100%")
   expect(jobProgress({ message: "Rendering", phase: "render" })).toBe("Rendering")
   expect(jobProgress({ phase: "finalizing" })).toBe("finalizing")
+})
+
+test("contextUsage suppresses cold-start cache warnings on running steps with unpopulated cache counts", () => {
+  const previous: SessionMessageAssistant = {
+    id: "msg_prev",
+    type: "assistant",
+    agent: "build",
+    model: { providerID: "antigravity-acp", id: "gemini-4-neon" },
+    content: [],
+    time: { created: 1, completed: 2 },
+    tokens: { input: 10_000, output: 100, reasoning: 0, cache: { read: 190_000, write: 0 } },
+  }
+  const running: SessionMessageAssistant = {
+    id: "msg_running",
+    type: "assistant",
+    agent: "build",
+    model: { providerID: "antigravity-acp", id: "gemini-4-neon" },
+    content: [],
+    time: { created: 3 },
+    tokens: { input: 240_000, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+  }
+
+  expect(contextUsage([previous, running], undefined)).toEqual({
+    tokens: 240_000,
+    percent: undefined,
+    promptTokens: 240_000,
+    cacheRead: 0,
+    cacheHitPercent: undefined,
+    coldStart: false,
+  })
+
+  // Once settled, cache metrics and cold-start detection apply normally.
+  const settled: SessionMessageAssistant = {
+    ...running,
+    time: { created: 3, completed: 4 },
+    tokens: { input: 12_000, output: 200, reasoning: 50, cache: { read: 228_000, write: 0 } },
+  }
+  expect(contextUsage([previous, settled], undefined)).toMatchObject({
+    tokens: 240_250,
+    cacheRead: 228_000,
+    cacheHitPercent: 95,
+    coldStart: false,
+  })
 })

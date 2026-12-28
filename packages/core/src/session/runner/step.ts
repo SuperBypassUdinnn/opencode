@@ -18,6 +18,7 @@ import { SessionToolParts } from "../tool-parts.js"
 import { SessionUsage } from "../usage.js"
 import { SessionRunnerModel } from "./model.js"
 import { createStreamEventPublisher } from "./publish-stream-event.js"
+import { LiveUsage } from "./live-usage.js"
 import { SessionRunnerRetry } from "./retry.js"
 
 export type Outcome = Data.TaggedEnum<{
@@ -114,6 +115,7 @@ export const make = Effect.gen(function* () {
       assistantMessageID: input.assistantMessageID,
       displayTool: publisher.displayTool,
     })
+    yield* Effect.addFinalizer(() => Effect.sync(() => LiveUsage.clear(input.assistantMessageID)))
     let endsTurn = false
     const toolRuns: Array<{
       readonly call: ToolCall
@@ -403,10 +405,11 @@ export const make = Effect.gen(function* () {
           const usage = record.finish ? SessionUsage.record(record.finish.usage, input.model.cost) : undefined
           if (usage) yield* Effect.annotateCurrentSpan("opencode.usage.cost_usd", usage.cost)
           if (record.failure) yield* publisher.publishStepFailure({ ...usage, snapshot, files })
-          if (record.finish && usage && !record.failure)
+          if (record.finish && usage && !record.failure) {
+            const assistantMessageID = yield* publisher.startAssistant()
             yield* bus.publish(SessionEvent.Step.Ended, {
               sessionID: input.sessionID,
-              assistantMessageID: yield* publisher.startAssistant(),
+              assistantMessageID,
               finish: record.finish.finish,
               rawFinish: record.finish.rawFinish,
               native: record.finish.native,
@@ -414,6 +417,8 @@ export const make = Effect.gen(function* () {
               snapshot,
               files,
             })
+            LiveUsage.clear(assistantMessageID)
+          }
         }
 
         if (llmError && retry?.retry && tools.interactions.length === 0 && !tools.interrupted)

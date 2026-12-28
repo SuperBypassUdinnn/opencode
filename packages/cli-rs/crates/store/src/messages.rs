@@ -1061,6 +1061,13 @@ impl State {
         });
     }
 
+    pub(crate) fn on_step_usage(&mut self, event: &SessionStepUsage) {
+        let data = &event.data;
+        self.edit_assistant(&data.session_id, &data.assistant_message_id, |assistant| {
+            assistant.tokens = Some(data.tokens.clone());
+        });
+    }
+
     pub(crate) fn on_step_ended(&mut self, event: &SessionStepEnded) {
         let data = &event.data;
         self.edit_assistant(&data.session_id, &data.assistant_message_id, |assistant| {
@@ -1250,6 +1257,7 @@ impl State {
                 id: data.id.clone(),
                 name: data.name.clone(),
                 executed: None,
+                display_only: data.display_only,
                 native: None,
                 time: SessionMessageAssistantToolTime { created: event.created, ..Default::default() },
                 state: SessionMessageAssistantToolState::Streaming(SessionMessageToolStateStreaming {

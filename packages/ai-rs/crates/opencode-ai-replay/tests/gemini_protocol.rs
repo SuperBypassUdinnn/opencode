@@ -1240,3 +1240,46 @@ fn usage_visible_output_and_reasoning_part() {
     assert_eq!(u.visible_output_tokens(), 2);
     assert_eq!(ReasoningPart::new("think").text, "think");
 }
+
+#[tokio::test]
+async fn emits_progressive_usage_events_for_non_terminal_usage_metadata_chunks() {
+    let transport = ScriptedTransport::new(vec![ScriptedResponse::Sse(sse_events(&[
+        json!({ "usageMetadata": { "promptTokenCount": 1200, "totalTokenCount": 1200 } }),
+        // Duplicate mid-turn usage should be deduplicated
+        json!({ "usageMetadata": { "promptTokenCount": 1200, "totalTokenCount": 1200 } }),
+        json!({
+            "candidates": [{ "content": { "role": "model", "parts": [{ "text": "Working..." }] } }],
+            "usageMetadata": { "promptTokenCount": 2400, "totalTokenCount": 2400 }
+        }),
+        json!({
+            "candidates": [{
+                "content": { "role": "model", "parts": [{ "text": " Done." }] },
+                "finishReason": "STOP"
+            }],
+            "usageMetadata": {
+                "promptTokenCount": 2400,
+                "cachedContentTokenCount": 1800,
+                "candidatesTokenCount": 15,
+                "thoughtsTokenCount": 5,
+                "totalTokenCount": 2420
+            }
+        }),
+    ]))]);
+    let (events, res) =
+        collect_events_and_response(&client_with(transport), continued_request()).await;
+    assert_eq!(res.message.text(), "Working... Done.");
+    let usage_events: Vec<&opencode_ai::UsageEvent> =
+        events.iter().filter_map(StreamEvent::as_usage).collect();
+    assert_eq!(usage_events.len(), 2);
+    assert_eq!(usage_events[0].usage.input_tokens, Some(1200));
+    assert_eq!(usage_events[0].usage.total_tokens, Some(1200));
+    assert_eq!(usage_events[1].usage.input_tokens, Some(2400));
+    assert_eq!(usage_events[1].usage.total_tokens, Some(2400));
+    let final_usage = res.usage.unwrap();
+    assert_eq!(final_usage.input_tokens, Some(2400));
+    assert_eq!(final_usage.non_cached_input_tokens, Some(600));
+    assert_eq!(final_usage.cache_read_input_tokens, Some(1800));
+    assert_eq!(final_usage.output_tokens, Some(20));
+    assert_eq!(final_usage.reasoning_tokens, Some(5));
+    assert_eq!(final_usage.total_tokens, Some(2420));
+}
