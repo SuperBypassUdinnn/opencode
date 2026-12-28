@@ -127,13 +127,17 @@ export const make = Effect.gen(function* () {
       readonly cancel: Cancel
     }> = []
     const externalCancels = new Set<Cancel>()
+    const externalCallIDs = new Set<string>()
+    const triggerExternalCancels = () => {
+      for (const cancel of Array.from(externalCancels)) cancel.trigger()
+    }
     const interruptTools = Effect.suspend(() => Fiber.interruptAll(toolRuns.map((run) => run.fiber)))
     // A user's stop asks each tool awaiting `cancel` to stop and settle its own call, and interrupts every other
     // tool. A tool that does not settle in time is interrupted too. Teardown interrupts every tool.
     const stopTools = Effect.suspend(() => {
       // A reloaded Location still serves the steps that borrow it, so its tools can stop on their own too.
       const user = input.interruption?.() === "user"
-      for (const cancel of Array.from(externalCancels)) cancel.trigger()
+      triggerExternalCancels()
       const immediate = toolRuns.flatMap((run) => (user && run.cancel.trigger() ? [] : [run.fiber]))
       return Fiber.interruptAll(immediate).pipe(
         Effect.andThen(Fiber.awaitAll(toolRuns.map((run) => run.fiber)).pipe(Effect.timeoutOption(COOPERATIVE_STOP))),
@@ -166,12 +170,21 @@ export const make = Effect.gen(function* () {
           error: { message: "Tools are disabled on the last step.", type: "tool.execution" },
         }
       }
+      if (externalCallIDs.has(callID)) {
+        return {
+          status: "error",
+          callID,
+          error: { message: `Tool call id is already in use: ${callID}`, type: "tool.execution" },
+        }
+      }
+      externalCallIDs.add(callID)
       const started = yield* publisher.displayTool.start({
         id: callID,
         name: exec.tool,
         input: isRecord(exec.input) ? exec.input : { value: exec.input },
       })
       if (!started) {
+        externalCallIDs.delete(callID)
         return {
           status: "error",
           callID,
@@ -204,7 +217,10 @@ export const make = Effect.gen(function* () {
                         }
                   const message = yield* ToolOutput.truncateText(toolOutput, failure.message)
                   const metadata = error._tag === "Tool.Error" ? error.metadata : undefined
-                  yield* publisher.failTool(callID, { ...failure, message }, metadata)
+                  const published = yield* publisher.failTool(callID, { ...failure, message }, metadata)
+                  if (!published) {
+                    return { status: "error" as const, callID, error: UNSETTLED_DISPLAY_TOOL_ERROR }
+                  }
                   return {
                     status: "error" as const,
                     callID,
@@ -220,13 +236,17 @@ export const make = Effect.gen(function* () {
                     ...(result.metadata === undefined ? {} : { metadata: result.metadata }),
                   })
                   .pipe(
-                    Effect.as({
-                      status: "completed" as const,
-                      callID,
-                      content: result.content,
-                      ...(result.output === undefined ? {} : { output: result.output }),
-                      ...(result.metadata === undefined ? {} : { metadata: result.metadata }),
-                    }),
+                    Effect.map((published) =>
+                      published
+                        ? {
+                            status: "completed" as const,
+                            callID,
+                            content: result.content,
+                            ...(result.output === undefined ? {} : { output: result.output }),
+                            ...(result.metadata === undefined ? {} : { metadata: result.metadata }),
+                          }
+                        : { status: "error" as const, callID, error: UNSETTLED_DISPLAY_TOOL_ERROR },
+                    ),
                   ),
             }),
           )
@@ -236,11 +256,7 @@ export const make = Effect.gen(function* () {
       assistantMessageID: input.assistantMessageID,
       execute: executeExternal,
     })
-    yield* Effect.addFinalizer(() =>
-      Effect.sync(() => {
-        for (const cancel of Array.from(externalCancels)) cancel.trigger()
-      }),
-    )
+    yield* Effect.addFinalizer(() => Effect.sync(triggerExternalCancels))
 
     // Provider and tool fibers retain per-source order without a shared writer queue.
     // A local execution starts only after its Tool.Called publication completes.
@@ -475,11 +491,11 @@ export const make = Effect.gen(function* () {
           if (missing && !llmError && !recorded.finish) yield* publisher.failAssistant(RESULT_MISSING)
           yield* publisher.failIncompleteTools()
           // A display-only part left open by its host channel settles with the
-          // step instead of staying running in the transcript forever.
-          yield* publisher.failUnsettledDisplayTools({
-            type: "aborted",
-            message: "Tool call ended without a terminal update",
-          })
+          // step instead of staying running in the transcript forever. Cancel
+          // any in-flight external calls first so their terminal updates cannot
+          // race the sweep.
+          yield* Effect.sync(triggerExternalCancels)
+          yield* publisher.failUnsettledDisplayTools(UNSETTLED_DISPLAY_TOOL_ERROR)
         }
 
         const record = publisher.record()
@@ -594,6 +610,12 @@ const classifyToolExits = (
 
 // How long a user's stop waits for the tools it asked to stop before interrupting them.
 const COOPERATIVE_STOP = "5 seconds"
+
+// Published and returned when a step sweeps an external call before it settles.
+const UNSETTLED_DISPLAY_TOOL_ERROR = {
+  type: "aborted",
+  message: "Tool call ended without a terminal update",
+} as const
 
 type Cancel = ReturnType<typeof makeCancel>
 
