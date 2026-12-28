@@ -65,6 +65,7 @@ import { Automation } from "../automation.js"
 import { Session } from "../session.js"
 import { SessionCompaction } from "../session/compaction.js"
 import { SessionContext } from "../session/context.js"
+import { SessionToolExecution } from "../session/tool-execution.js"
 import { SessionToolParts } from "../session/tool-parts.js"
 import { SessionInstructions } from "../session/instructions.js"
 import { SessionSearch } from "../session/search.js"
@@ -195,6 +196,7 @@ const nodes = [
   Session.node,
   SessionCompaction.node,
   SessionContext.node,
+  SessionToolExecution.node,
   SessionToolParts.node,
   SessionInstructions.node,
   SessionSearch.node,

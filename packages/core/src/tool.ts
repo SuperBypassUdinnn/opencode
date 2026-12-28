@@ -111,6 +111,15 @@ export interface SnapshotOptions {
 
 export interface Interface extends State.Transformable<Editor> {
   readonly list: () => Effect.Effect<ReadonlyArray<RegisteredTool>>
+  readonly definitions: () => Effect.Effect<
+    ReadonlyArray<{
+      readonly id: string
+      readonly name: string
+      readonly namespace?: string
+      readonly description: string
+      readonly inputSchema: Readonly<Record<string, unknown>>
+    }>
+  >
   readonly codeModeTools: (paths: ReadonlyArray<string>) => Effect.Effect<ReadonlyMap<string, RegisteredTool>>
   readonly snapshot: (policy?: PermissionPolicy.Policy, options?: SnapshotOptions) => Effect.Effect<Snapshot>
   /**
@@ -615,6 +624,20 @@ const layer = Layer.effect(
       transform: state.transform,
       reload: state.reload,
       list: () => Effect.sync(() => Array.from(state.get().tools.values())),
+      definitions: () =>
+        Effect.sync(() => {
+          const data = state.get()
+          return Array.from(data.tools.values(), (tool) => {
+            const def = data.definitions.get(tool.id)
+            return {
+              id: tool.id,
+              name: tool.name,
+              ...(tool.options?.namespace === undefined ? {} : { namespace: tool.options.namespace }),
+              description: def?.description ?? tool.description ?? "",
+              inputSchema: (def?.inputSchema ?? {}) as Readonly<Record<string, unknown>>,
+            }
+          })
+        }),
       codeModeTools: (paths) => Effect.sync(() => new Map(codeModeTools(state.get().tools, paths))),
       snapshot: Effect.fn("Tool.snapshot")((input, options) =>
         Effect.gen(function* () {

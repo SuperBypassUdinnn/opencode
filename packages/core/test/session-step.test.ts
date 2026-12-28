@@ -23,6 +23,7 @@ import { Tool } from "@opencode/core/tool"
 import { Permission } from "@opencode/core/permission"
 import { QuestionTool } from "@opencode/core/tool/plugin/question"
 import { ToolOutput } from "@opencode/core/tool-output"
+import { SessionToolExecution } from "@opencode/core/session/tool-execution"
 import { SessionToolParts } from "@opencode/core/session/tool-parts"
 import { Money } from "@opencode/schema/money"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -34,7 +35,14 @@ import { languageModel } from "../../ai/test/lib/model"
 const it = testEffect(
   Layer.merge(
     AppNodeBuilder.build(
-      LayerNode.group([Database.node, Bus.node, SessionProjector.node, ToolOutput.node, SessionToolParts.node]),
+      LayerNode.group([
+        Database.node,
+        Bus.node,
+        SessionProjector.node,
+        ToolOutput.node,
+        SessionToolExecution.node,
+        SessionToolParts.node,
+      ]),
       [Bus.node.replace(Bus.configured({ persist: true }))],
     ),
     TestLLM.layer(),

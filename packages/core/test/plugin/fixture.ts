@@ -42,6 +42,7 @@ import { PushSender } from "@opencode/core/push/sender"
 import { Session } from "@opencode/core/session"
 import { SessionInbox } from "@opencode/core/session/inbox"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
+import { SessionToolExecution } from "@opencode/core/session/tool-execution"
 import { SessionToolParts } from "@opencode/core/session/tool-parts"
 import { SharedCache } from "@opencode/core/shared-cache"
 import { InstructionEntry } from "@opencode/core/session/instruction-entry"
@@ -160,6 +161,7 @@ export const makePluginTestLayer = (
       SessionInbox.node,
       Session.node,
       SessionRunnerModel.node,
+      SessionToolExecution.node,
       SessionToolParts.node,
       SharedCache.node,
       InstructionEntry.node,
