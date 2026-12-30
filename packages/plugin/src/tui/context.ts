@@ -549,6 +549,40 @@ export interface UI {
 /** Inline math's TeX, without delimiters, as one row of text; undefined shows the TeX as typed. */
 export type InlineMathRenderer = (tex: string) => string | undefined
 
+export interface ExperimentalProviderAuthStatus {
+  readonly connected: boolean
+  readonly summary?: string
+  readonly attention?: "warning" | "error"
+}
+
+export interface ExperimentalProviderUiRegistration {
+  readonly providerID: string
+  readonly auth?: {
+    readonly id: string
+    readonly name: string
+    readonly category?: string
+    readonly searchText?: string
+    readonly status: () => ExperimentalProviderAuthStatus
+    readonly run: () => void | Promise<void>
+  }
+  readonly modelPickerAction?: {
+    readonly title: string
+    readonly bind?: string
+    readonly run: (input: {
+      readonly providerID: string
+      readonly modelID: string
+    }) => void | Promise<void>
+  }
+  readonly onSessionCreated?: (input: {
+    readonly sessionID: string
+    readonly model: { readonly providerID: string; readonly modelID: string }
+  }) => void | Promise<void>
+}
+
+export interface ExperimentalProviderUi {
+  register(registration: ExperimentalProviderUiRegistration): () => void
+}
+
 export interface Context {
   readonly options: Readonly<Record<string, any>>
   readonly location: LocationRef | undefined
@@ -570,4 +604,7 @@ export interface Context {
   readonly keymap: Keymap
   readonly storage: Storage
   readonly ui: UI
+  readonly experimental?: {
+    readonly providerUi?: ExperimentalProviderUi
+  }
 }
