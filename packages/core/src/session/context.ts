@@ -71,6 +71,8 @@ export interface Loaded {
   readonly messages: ReadonlyArray<SessionMessage.Info>
   /** Stored sequence numbers by message ID, for anchoring in-place tool updates. */
   readonly messageSeqs?: ReadonlyMap<string, number>
+  /** ID of the leading completed compaction message, when one heads the active history. */
+  readonly compactionEpoch?: SessionMessage.ID
   readonly tools: Tool.Snapshot
   readonly added?: ReadonlyArray<ToolDefinition>
   /** Where pasted attachments are stored, for the request to name; see {@link Interface.attachmentPaths}. */
@@ -112,6 +114,14 @@ export interface Interface {
     | undefined
   >
   readonly request: SessionModelRequest.Interface
+}
+
+/** Returns the ID of the leading completed compaction message, or undefined when none heads the active history. */
+export const compactionEpochFromMessages = (
+  messages: ReadonlyArray<SessionMessage.Info>,
+): SessionMessage.ID | undefined => {
+  const head = messages[0]
+  return head?.type === "compaction" && head.status === "completed" ? head.id : undefined
 }
 
 /** Location-scoped model-context loader for durable Session Steps. */
@@ -316,11 +326,13 @@ const layer = Layer.effect(
       const history = yield* SessionHistory.entriesForRunner(db, session.id, instructions, model)
       const messages = history.entries.map((entry) => entry.message)
       const messageSeqs = new Map<string, number>(history.entries.map((entry) => [entry.message.id, entry.seq]))
+      const compactionEpoch = compactionEpochFromMessages(messages)
       return {
         model,
         initial: history.initial,
         messages,
         messageSeqs,
+        compactionEpoch,
         attachmentPaths: yield* attachmentPaths(messages),
       }
     })
