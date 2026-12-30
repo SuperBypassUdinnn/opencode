@@ -389,6 +389,7 @@ const layer = Layer.effect(
                 ]
               : transcript.messages,
             messageSeqs: loaded.messageSeqs,
+            compactionEpoch: loaded.compactionEpoch,
             webSocket: "session",
             inputTokens: estimate,
           })

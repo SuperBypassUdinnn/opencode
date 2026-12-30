@@ -921,6 +921,7 @@ export const layer = Layer.effect(
         tools: context.tools,
         system: base.system,
         messages: base.messages,
+        compactionEpoch: context.compactionEpoch,
         webSocket,
         inputTokens: { measured: Math.min(budget, summaryRoom(context.model.limit)), estimated: 0 },
       })

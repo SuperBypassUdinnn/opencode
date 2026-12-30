@@ -7,6 +7,7 @@ import { Effect } from "effect"
 import { Command } from "../command.js"
 import { Instance } from "../instance/service.js"
 import { Plugin } from "../plugin/service.js"
+import { requireNotReadOnly } from "./session.js"
 
 export const execute = Effect.fn("SessionCommand.execute")(function* (input: {
   session: Session.Info
@@ -18,6 +19,8 @@ export const execute = Effect.fn("SessionCommand.execute")(function* (input: {
   delivery?: SessionInbox.Delivery
 }) {
   const instances = yield* Instance.Service
+  const session = input.session
+  yield* requireNotReadOnly(session)
   yield* Effect.gen(function* () {
     yield* Plugin.awaitActivation
     const commands = yield* Command.Service

@@ -119,3 +119,14 @@ export class ClosedError extends Schema.TaggedError<ClosedError>()("Session.Clos
     return `Session is closed and read-only: ${this.sessionID}`
   }
 }
+
+export class ReadOnlyError extends Schema.TaggedError<ReadOnlyError>()("Session.ReadOnlyError", {
+  sessionID: SessionSchema.ID,
+  external: Schema.optional(Schema.String),
+}) {
+  override get message() {
+    return this.external
+      ? `Session is read-only (external: ${this.external}): ${this.sessionID}`
+      : `Session is read-only: ${this.sessionID}`
+  }
+}

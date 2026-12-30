@@ -42,6 +42,7 @@ import {
   MessageNotFoundError,
   NotFoundError,
   PromptConflictError,
+  ReadOnlyError,
   ShellStartError,
   SkillNotFoundError,
   SyntheticConflictError,
@@ -127,6 +128,7 @@ export {
   MessageNotFoundError,
   NotFoundError,
   PromptConflictError,
+  ReadOnlyError,
   ShellStartError,
   SkillNotFoundError,
   SyntheticConflictError,
@@ -220,8 +222,14 @@ export interface Interface {
     after?: number
     follow?: boolean
   }) => Stream.Stream<SessionEvent.DurableEvent | EventLog.Synced, NotFoundError>
-  readonly switchAgent: (input: { sessionID: SessionSchema.ID; agent: Agent.ID }) => Effect.Effect<void, NotFoundError>
-  readonly switchModel: (input: { sessionID: SessionSchema.ID; model: Model.Ref }) => Effect.Effect<void, NotFoundError>
+  readonly switchAgent: (input: { sessionID: SessionSchema.ID; agent: Agent.ID }) => Effect.Effect<
+    void,
+    NotFoundError | ReadOnlyError
+  >
+  readonly switchModel: (input: { sessionID: SessionSchema.ID; model: Model.Ref }) => Effect.Effect<
+    void,
+    NotFoundError | ReadOnlyError
+  >
   readonly rename: (input: { sessionID: SessionSchema.ID; title: string }) => Effect.Effect<void, NotFoundError>
   readonly archive: (sessionID: SessionSchema.ID) => Effect.Effect<void, NotFoundError>
   readonly unarchive: (sessionID: SessionSchema.ID) => Effect.Effect<void, NotFoundError>
@@ -260,7 +268,7 @@ export interface Interface {
     delivery?: SessionInbox.Delivery
   }) => Effect.Effect<
     void,
-    NotFoundError | Command.NotFoundError | Command.ExecutionError | FileSystem.DirectoryNotFoundError
+    NotFoundError | ReadOnlyError | Command.NotFoundError | Command.ExecutionError | FileSystem.DirectoryNotFoundError
   >
   readonly shell: (
     input: Parameters<Session.Handle["shell"]>[0] & { sessionID: SessionSchema.ID },
@@ -270,13 +278,13 @@ export interface Interface {
   ) => ReturnType<Session.Handle["skill"]>
   readonly compact: (
     input: CompactInput,
-  ) => Effect.Effect<SessionInbox.Compaction, NotFoundError | ClosedError | CompactionConflictError>
+  ) => Effect.Effect<SessionInbox.Compaction, NotFoundError | ClosedError | ReadOnlyError | CompactionConflictError>
   readonly wait: (id: SessionSchema.ID) => Effect.Effect<void, NotFoundError>
   readonly active: Effect.Effect<ReadonlySet<SessionSchema.ID>>
   readonly background: (sessionID: SessionSchema.ID) => Effect.Effect<void, NotFoundError>
   readonly resume: (
     sessionID: SessionSchema.ID,
-  ) => Effect.Effect<void, NotFoundError | ClosedError | SessionRunner.RunError>
+  ) => Effect.Effect<void, NotFoundError | ClosedError | ReadOnlyError | SessionRunner.RunError>
   readonly interrupt: (sessionID: SessionSchema.ID, options?: { readonly resume?: boolean }) => Effect.Effect<boolean>
   readonly synthetic: (
     input: Parameters<Session.Handle["synthetic"]>[0] & { sessionID: SessionSchema.ID },
@@ -288,7 +296,7 @@ export interface Interface {
       files?: boolean
     }) => Effect.Effect<
       SessionSchema.Revert,
-      NotFoundError | MessageNotFoundError | BusyError | Snapshot.Error | FileSystem.DirectoryNotFoundError
+      NotFoundError | ReadOnlyError | MessageNotFoundError | BusyError | Snapshot.Error | FileSystem.DirectoryNotFoundError
     >
     readonly clear: (
       sessionID: SessionSchema.ID,
@@ -633,7 +641,10 @@ const layer = Layer.effect(
               "The backgrounded work is still unfinished. Move on to other work if you can. If there is nothing else useful to do, finish your response. Do not wait, sleep, poll, or report the backgrounded work as complete until a later completion notification is added to the conversation.",
             ].join("\n"),
           })
-          .pipe(Effect.catchTag("Session.SyntheticConflictError", Effect.die))
+          .pipe(
+            Effect.catchTag("Session.ReadOnlyError", () => Effect.void),
+            Effect.catchTag("Session.SyntheticConflictError", Effect.die),
+          )
       }),
       resume: sessions.operations.resume,
       synthetic: (input) => sessions.operations.synthetic(input.sessionID, input),
