@@ -6188,6 +6188,7 @@ describe("SessionRunnerLLM", () => {
       "x-opencode-project": Project.ID.global,
       "x-opencode-session": sessionID,
       "x-opencode-client": "opencode",
+      "x-opencode-compaction-epoch": "none",
     })
   })
 

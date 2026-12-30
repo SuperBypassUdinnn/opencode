@@ -180,7 +180,31 @@ describe("SessionModelRequest compaction epoch header", () => {
     }).pipe(Effect.provideService(SessionModelTransport.Service, transport)),
   )
 
-  it.effect("omits x-opencode-compaction-epoch on compaction, title, and generate requests", () =>
+  it.effect("emits matching x-opencode-compaction-epoch on compaction requests to preserve prefix parity", () =>
+    Effect.gen(function* () {
+      const requests = yield* SessionModelRequest.Service.pipe(Effect.provide(SessionModelRequest.layer))
+      const withoutEpoch = yield* requests.compaction({
+        session,
+        agent: Agent.ID.make("build"),
+        model,
+        system: [],
+        messages: [],
+      })
+      expect(withoutEpoch.request.http?.headers?.[EPOCH_HEADER]).toBe("none")
+
+      const withEpoch = yield* requests.compaction({
+        session,
+        agent: Agent.ID.make("build"),
+        model,
+        system: [],
+        messages: [],
+        compactionEpoch: compactionID,
+      })
+      expect(withEpoch.request.http?.headers?.[EPOCH_HEADER]).toBe(compactionID)
+    }).pipe(Effect.provideService(SessionModelTransport.Service, transport)),
+  )
+
+  it.effect("omits x-opencode-compaction-epoch on title and generate requests", () =>
     Effect.gen(function* () {
       const hooks = yield* PluginHooks.Service
       const seen = new Map<string, { present: boolean; value: string | undefined }>()
@@ -194,7 +218,7 @@ describe("SessionModelRequest compaction epoch header", () => {
       )
       const requests = yield* SessionModelRequest.Service.pipe(Effect.provide(SessionModelRequest.layer))
 
-      for (const kind of ["compaction", "title", "generate"] as const) {
+      for (const kind of ["title", "generate"] as const) {
         const withoutEpoch = yield* requests[kind]({
           session,
           agent: Agent.ID.make("build"),

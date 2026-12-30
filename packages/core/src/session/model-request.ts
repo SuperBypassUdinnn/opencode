@@ -108,7 +108,7 @@ export interface Input {
   readonly messages: Array<SessionHookMessage.RequestMessage>
   /** Stored sequence numbers by message ID. Set only by the durable runner to track in-place tool updates. */
   readonly messageSeqs?: ReadonlyMap<string, number>
-  /** ID of the leading completed compaction message, emitted on primary requests as an HTTP header. */
+  /** ID of the leading completed compaction message, emitted on primary and compaction requests as an HTTP header. */
   readonly compactionEpoch?: SessionMessage.ID
   /** Only the durable runner may use a stateful WebSocket. */
   readonly webSocket?: "session"
@@ -604,7 +604,9 @@ export const layer = Layer.effect(
             "X-Session-Id": affinity,
             ...(session.parentID ? { "x-parent-session-id": session.parentID } : {}),
             "x-opencode-session": affinity,
-            ...(kind === "primary" ? { "x-opencode-compaction-epoch": input.compactionEpoch ?? "none" } : {}),
+            ...(kind === "primary" || kind === "compaction"
+              ? { "x-opencode-compaction-epoch": input.compactionEpoch ?? "none" }
+              : {}),
           },
           fetch: model.fetch,
         },
