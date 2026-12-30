@@ -108,6 +108,8 @@ export function mergeProviderAuthOptions<Standard extends { readonly value: stri
   return [...standard, ...extra]
 }
 
+export const DEFAULT_PROVIDER_MODEL_ACTION_BIND = "ctrl+g"
+
 export interface ResolvedProviderModelAction {
   readonly command: "model.dialog.provider_action"
   readonly title: string
@@ -125,7 +127,7 @@ export function providerModelAction(
   return {
     command: "model.dialog.provider_action",
     title: action.title,
-    bind: action.bind || "ctrl+p",
+    bind: action.bind || DEFAULT_PROVIDER_MODEL_ACTION_BIND,
     run: (input) => action.run(input),
   }
 }

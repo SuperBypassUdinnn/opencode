@@ -15,7 +15,7 @@ import { useNewDesigns } from "../config"
 import { DialogFreeModels } from "./dialog-model-free"
 import { FavoriteMarker, isFreeModel, prioritizeFavorites, sortModelOptions } from "./model-options"
 import { Spinner } from "./spinner"
-import { providerModelAction, providerUiRegistry } from "../plugin/provider-ui"
+import { DEFAULT_PROVIDER_MODEL_ACTION_BIND, providerModelAction, providerUiRegistry } from "../plugin/provider-ui"
 
 const signInDefaults = new Map([["google-ai-plan", { modelID: "gemini-helium", variant: "high" }]])
 
@@ -277,7 +277,7 @@ function DialogConnectedModels(props: {
         },
         {
           command: "model.dialog.provider_action",
-          bind: focusedAction()?.bind ?? "ctrl+p",
+          bind: focusedAction()?.bind ?? DEFAULT_PROVIDER_MODEL_ACTION_BIND,
           hidden: !focusedAction(),
           title: (option) =>
             providerModelAction(providerUiRegistry, option?.value.providerID)?.title ?? focusedAction()?.title ?? "",

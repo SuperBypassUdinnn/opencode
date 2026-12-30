@@ -374,7 +374,7 @@ describe("providerUi registry", () => {
     expect(calls).toEqual(["ok", "warn", "err"])
   })
 
-  test("providerModelAction defaults bind to ctrl+p and invokes registered action", async () => {
+  test("providerModelAction defaults bind to ctrl+g and invokes registered action", async () => {
     const registry = createProviderUiRegistry()
     const received: Array<{ providerID: string; modelID: string }> = []
 
@@ -391,7 +391,7 @@ describe("providerUi registry", () => {
       providerID: "provider-custom-bind",
       modelPickerAction: {
         title: "manage account",
-        bind: "ctrl+g",
+        bind: "ctrl+r",
         run: (input) => {
           received.push(input)
         },
@@ -404,11 +404,11 @@ describe("providerUi registry", () => {
     const defaultAction = providerModelAction(registry, "provider-default-bind")
     expect(defaultAction?.command).toBe("model.dialog.provider_action")
     expect(defaultAction?.title).toBe("switch profile")
-    expect(defaultAction?.bind).toBe("ctrl+p")
+    expect(defaultAction?.bind).toBe("ctrl+g")
     await defaultAction?.run({ providerID: "provider-default-bind", modelID: "m1" })
 
     const customAction = providerModelAction(registry, "provider-custom-bind")
-    expect(customAction?.bind).toBe("ctrl+g")
+    expect(customAction?.bind).toBe("ctrl+r")
     expect(customAction?.title).toBe("manage account")
     await customAction?.run({ providerID: "provider-custom-bind", modelID: "m2" })
 
