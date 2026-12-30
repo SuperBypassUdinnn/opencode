@@ -47,6 +47,7 @@ import { useOptionalPanel } from "../context/panel"
 import { useLocal } from "../context/local"
 import { errorMessage } from "../util/error"
 import { abbreviateHome } from "../util/path-format"
+import { providerUiRegistry } from "./provider-ui"
 
 export type Dispose = () => Promise<void>
 
@@ -118,6 +119,7 @@ export function createPluginContext(input: {
 }): Context {
   const host = input.host
   input.owned.push(async () => host.panel?.release(input.id))
+  input.owned.push(async () => providerUiRegistry.release(input.id))
   let context: Context
   let claims = 0
   // Every dialog and registered render is wrapped so plugin components can
@@ -339,6 +341,11 @@ export function createPluginContext(input: {
           render: (slotInput) => provide(() => (value.render as SlotRender)(slotInput)),
         })
         return registration("slots", key)
+      },
+    },
+    experimental: {
+      providerUi: {
+        register: (registration) => providerUiRegistry.register(input.id, registration),
       },
     },
   }
