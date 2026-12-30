@@ -158,6 +158,7 @@ import { containsAnchor, createTimelineAnchors, groupID } from "./anchors"
 import { rowsAfter, rowsBefore, rowWeight } from "./mount-budget"
 import { findMatches, findParts, findPattern, sameFindMatch, type FindMatch } from "./find"
 import { FindBar, FindText, useFindHighlight } from "./find-view"
+import { isReadOnlySession, ReadOnlySessionBanner } from "./read-only-banner"
 export { InlineToolRow } from "./message-parts"
 export { toolDisplay } from "./message-parts"
 
@@ -213,6 +214,7 @@ export function Session(props: {
   const theme = useTheme()
   const promptRef = usePromptRef()
   const session = createMemo(() => data.session.get(currentSessionID()))
+  const readOnlySession = createMemo(() => isReadOnlySession(session()?.metadata))
   const messages = () => data.session.message.list(currentSessionID())
   const messageIndexes = createMemo(() => new Map(messages().map((message, index) => [message.id, index])))
   const legacy = createMemo(() => SessionTurn.legacy(messages()))
@@ -301,9 +303,14 @@ export function Session(props: {
     tab: undefined as string | undefined,
   })
   const composerVisible = createMemo(
-    () => promptedPermissions().length === 0 && (composer.open || (!!session()?.parentID && forms().length === 0)),
+    () =>
+      !readOnlySession() &&
+      promptedPermissions().length === 0 &&
+      (composer.open || (!!session()?.parentID && forms().length === 0)),
   )
-  props.onTerminalPicker?.(() => setComposer({ open: true, tab: "terminals" }))
+  props.onTerminalPicker?.(() => {
+    if (!readOnlySession()) setComposer({ open: true, tab: "terminals" })
+  })
   onCleanup(() => props.onTerminalPicker?.(undefined))
   createEffect(() => {
     if (props.promptMuted && composer.open) setComposer("open", false)
@@ -1175,7 +1182,7 @@ export function Session(props: {
   // Find lives in the prompt's place, so a permission, form or composer that replaces the prompt closes it.
   createEffect(
     on(prompt, (ref) => {
-      if (!ref && findOpen()) closeFind()
+      if (!ref && !(readOnlySession() && !disabled()) && findOpen()) closeFind()
     }),
   )
 
@@ -1432,7 +1439,7 @@ export function Session(props: {
       title: "Find in session",
       id: "session.find",
       group: "Session",
-      enabled: findEnabled() && !!prompt(),
+      enabled: findEnabled() && (!!prompt() || (readOnlySession() && !disabled())),
       slash: { name: "find" },
       run: () => {
         dialog.clear()
@@ -1780,6 +1787,10 @@ export function Session(props: {
       id: "session.child.first",
       group: "Session",
       run: (tab?: string) => {
+        if (readOnlySession()) {
+          dialog.clear()
+          return
+        }
         if (tab === "shell" || tab === "subagents" || tab === "jobs") setComposer({ open: true, tab })
         else if (composer.open || session()?.parentID) setComposer("open", false)
         else setComposer({ open: true, tab: openingTab() })
@@ -2159,13 +2170,13 @@ export function Session(props: {
               </Show>
             </box>
             <box flexShrink={0}>
-              <Show when={!composer.open && !disabled() && queuedPrompts().length > 0}>
+              <Show when={!readOnlySession() && !composer.open && !disabled() && queuedPrompts().length > 0}>
                 <QueuedPromptDock prompts={queuedPrompts()} onOpen={openQueuedPrompts} />
               </Show>
               <Slot path="session.composer.top" input={{ sessionID: currentSessionID() }} />
               <Composer
                 sessionID={currentSessionID()}
-                open={composerVisible()}
+                open={!readOnlySession() && composerVisible()}
                 defaultTab={composer.tab ?? (session()?.parentID ? "subagents" : undefined)}
                 onClose={() => {
                   const parent = session()?.parentID
@@ -2217,6 +2228,23 @@ export function Session(props: {
                     directory={session()!.location.directory}
                     projectID={session()!.projectID}
                     sessionID={currentSessionID()}
+                  />
+                </Match>
+                <Match when={readOnlySession()}>
+                  <Show when={findOpen()}>
+                    <FindBar
+                      query={findQuery()}
+                      index={findIndex()}
+                      count={findList().length}
+                      focus={findFocus()}
+                      onInput={searchFind}
+                      onMove={moveFind}
+                      onClose={closeFind}
+                    />
+                  </Show>
+                  <ReadOnlySessionBanner
+                    metadata={session()?.metadata}
+                    hasParent={Boolean(session()?.parentID)}
                   />
                 </Match>
                 <Match when={!disabled()}>
