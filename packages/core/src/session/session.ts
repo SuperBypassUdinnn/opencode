@@ -19,8 +19,10 @@ import {
   InboxConflictError,
   NotFoundError,
   PromptConflictError,
+  ReadOnlyError,
   ShellStartError,
 } from "./error.js"
+import { externalSource, isReadOnlyMetadata } from "./read-only.js"
 import { SessionEvent } from "./event.js"
 import { SessionExecution } from "./execution.js"
 import { SessionInbox } from "./inbox.js"
@@ -38,6 +40,16 @@ export const requireOpen = (session: SessionSchema.Info) =>
   CodeModeAgents.isClosedWorker(session.id, session.metadata) || CodeModeAgents.isStopping(session.id)
     ? Effect.fail(new ClosedError({ sessionID: session.id }))
     : Effect.succeed(session)
+
+export const requireNotReadOnly = (session: SessionSchema.Info): Effect.Effect<SessionSchema.Info, ReadOnlyError> =>
+  isReadOnlyMetadata(session.metadata)
+    ? Effect.fail(new ReadOnlyError({ sessionID: session.id, external: externalSource(session.metadata) }))
+    : Effect.succeed(session)
+
+export const requireWritable = (
+  session: SessionSchema.Info,
+): Effect.Effect<SessionSchema.Info, ClosedError | ReadOnlyError> =>
+  requireNotReadOnly(session).pipe(Effect.flatMap(requireOpen))
 
 type PromptRequest = SessionPrompt.Input & {
   id?: SessionMessage.ID
@@ -111,6 +123,7 @@ export const make = Effect.fn("Session.make")(function* () {
     input: { agent: Agent.ID },
   ) {
     const session = yield* get(sessionID)
+    yield* requireNotReadOnly(session)
     // Without a stored agent the Session runs as its Location's default, which its last step records.
     const current =
       session.agent ??
@@ -123,6 +136,7 @@ export const make = Effect.fn("Session.make")(function* () {
     input: { model: Model.Ref },
   ) {
     const session = yield* get(sessionID)
+    yield* requireNotReadOnly(session)
     if (
       session.model?.providerID === input.model.providerID &&
       session.model.id === input.model.id &&
@@ -175,7 +189,7 @@ export const make = Effect.fn("Session.make")(function* () {
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
           const session = yield* get(sessionID)
-          yield* requireOpen(session)
+          yield* requireWritable(session)
           const messageID = input.id ?? SessionMessage.ID.create()
           const admitted = yield* Effect.gen(function* () {
             const existing = yield* admission.reconcile({
@@ -217,7 +231,7 @@ export const make = Effect.fn("Session.make")(function* () {
     input: { id?: SessionMessage.ID; command: string },
   ) {
     const session = yield* get(sessionID)
-    yield* requireOpen(session)
+    yield* requireWritable(session)
     // The server owns completion recording even if the submitting client disconnects.
     const running = yield* Effect.gen(function* () {
       const started = yield* SessionShell.start({ session, command: input.command }).pipe(
@@ -265,7 +279,7 @@ export const make = Effect.fn("Session.make")(function* () {
     input: { messageID?: SessionMessage.ID; skill: Skill.ID; resume?: boolean },
   ) {
     const session = yield* get(sessionID)
-    yield* requireOpen(session)
+    yield* requireWritable(session)
     const skill = yield* SessionSkill.get({ session, skill: input.skill }).pipe(
       Effect.provideService(Instance.Service, instances),
     )
@@ -289,7 +303,7 @@ export const make = Effect.fn("Session.make")(function* () {
     input: { id?: SessionMessage.ID; delivery?: SessionInbox.Delivery },
   ) {
     const session = yield* get(sessionID)
-    yield* requireOpen(session)
+    yield* requireWritable(session)
     if (session.revert) yield* SessionRevert.commit(bus, session)
     const inputID = input.id ?? SessionMessage.ID.create()
     const admitted = yield* admission
@@ -310,7 +324,7 @@ export const make = Effect.fn("Session.make")(function* () {
   })
   const resume = Effect.fn("Session.resume")(function* (sessionID: SessionSchema.ID) {
     const session = yield* get(sessionID)
-    yield* requireOpen(session)
+    yield* requireWritable(session)
     yield* execution.resume(sessionID)
   })
   const admitSynthetic = SessionSynthetic.make(store, admission, execution.poke)
@@ -325,6 +339,7 @@ export const make = Effect.fn("Session.make")(function* () {
     input: { messageID: SessionMessage.ID; files?: boolean; beforeRestore?: Effect.Effect<void> },
   ) {
     const session = yield* get(sessionID)
+    yield* requireNotReadOnly(session)
     if (yield* execution.isActive(sessionID)) return yield* new BusyError({ sessionID })
     return yield* SessionRevert.stage({
       session,

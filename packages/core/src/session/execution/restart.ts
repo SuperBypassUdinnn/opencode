@@ -292,6 +292,8 @@ export const layer = (options?: Options) =>
                 error,
               }).pipe(Effect.as(false)),
             ),
+            // A read-only external session must never be woken by restart recovery.
+            Effect.catchTag("Session.ReadOnlyError", () => Effect.succeed(false)),
             Effect.catchCause((cause) =>
               Cause.hasInterruptsOnly(cause)
                 ? Effect.failCause(cause)
@@ -700,6 +702,8 @@ export const layer = (options?: Options) =>
             // Another item owns the ID. This boot cannot tell the session, so the part is settled to stop it
             // repeating on the next one.
             Effect.catchTag("Session.SyntheticConflictError", () => Effect.succeed(true)),
+            // A read-only external session must never be woken by restart recovery.
+            Effect.catchTag("Session.ReadOnlyError", () => Effect.succeed(false)),
             Effect.catchCause((cause) =>
               Cause.hasInterruptsOnly(cause)
                 ? Effect.failCause(cause)
@@ -995,6 +999,8 @@ export const layer = (options?: Options) =>
               error,
             }),
           ),
+          // A read-only external session must never be woken by restart recovery.
+          Effect.catchTag("Session.ReadOnlyError", () => Effect.void),
           // One bad row must never abort the sweep for other Sessions. A deleted parent
           // is acknowledged; any other failure keeps the row for the next boot.
           Effect.catchCause((cause) =>

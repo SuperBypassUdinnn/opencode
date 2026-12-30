@@ -6,6 +6,7 @@ import { SessionInbox } from "./inbox.js"
 import { SessionMessage } from "./message.js"
 import type { SessionSchema } from "./schema.js"
 import type { SessionStore } from "./store.js"
+import { requireNotReadOnly } from "./session.js"
 
 export const make = (
   store: SessionStore.Interface,
@@ -26,7 +27,8 @@ export const make = (
     const get = store
       .get(sessionID)
       .pipe(Effect.flatMap((session) => (session ? Effect.succeed(session) : new NotFoundError({ sessionID }))))
-    yield* get
+    const session = yield* get
+    if (input.resume !== false) yield* requireNotReadOnly(session)
     const id = input.id ?? SessionMessage.ID.create()
     const delivery = input.delivery ?? "steer"
     const admitted = yield* inbox
@@ -47,6 +49,6 @@ export const make = (
       .pipe(
         Effect.catchTag("SessionInbox.LifecycleConflict", () => new SyntheticConflictError({ sessionID, inputID: id })),
       )
-    if (input.resume !== false && !(yield* get).revert) yield* poke(sessionID)
+    if (input.resume !== false && !session.revert) yield* poke(sessionID)
     return admitted
   }, Effect.uninterruptible)
