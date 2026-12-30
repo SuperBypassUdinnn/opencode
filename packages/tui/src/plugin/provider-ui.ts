@@ -63,4 +63,71 @@ export function createProviderUiRegistry() {
   }
 }
 
+export interface ProviderAuthFeedbackColors<Color> {
+  readonly success: Color
+  readonly warning: Color
+  readonly error: Color
+}
+
+export interface ProviderAuthOption<Color> {
+  readonly title: string
+  readonly value: string
+  readonly searchText: string
+  readonly category: string
+  readonly footer?: string
+  readonly footerColor?: Color
+  readonly gutterColor?: Color
+  readonly onSelect: () => void
+}
+
+export function mergeProviderAuthOptions<Standard extends { readonly value: string }, Color>(
+  standard: readonly Standard[],
+  entries: readonly AuthEntry[],
+  colors: ProviderAuthFeedbackColors<Color>,
+): (Standard | ProviderAuthOption<Color>)[] {
+  const existing = new Set(standard.map((item) => item.value))
+  const extra = entries
+    .filter((entry) => !existing.has(entry.id))
+    .map((entry): ProviderAuthOption<Color> => {
+      const status = entry.status()
+      const footerColor =
+        status.attention === "error" ? colors.error : status.attention === "warning" ? colors.warning : undefined
+      return {
+        title: entry.name,
+        value: entry.id,
+        searchText: entry.searchText ?? entry.id,
+        category: entry.category ?? "Services",
+        footer: status.summary,
+        footerColor,
+        gutterColor: status.connected && !status.attention ? colors.success : undefined,
+        onSelect: () => {
+          void entry.run()
+        },
+      }
+    })
+  return [...standard, ...extra]
+}
+
+export interface ResolvedProviderModelAction {
+  readonly command: "model.dialog.provider_action"
+  readonly title: string
+  readonly bind: string
+  readonly run: (input: { readonly providerID: string; readonly modelID: string }) => void | Promise<void>
+}
+
+export function providerModelAction(
+  registry: Pick<ReturnType<typeof createProviderUiRegistry>, "modelActionFor">,
+  providerID: string | undefined,
+): ResolvedProviderModelAction | undefined {
+  if (!providerID) return undefined
+  const action = registry.modelActionFor(providerID)
+  if (!action) return undefined
+  return {
+    command: "model.dialog.provider_action",
+    title: action.title,
+    bind: action.bind || "ctrl+p",
+    run: (input) => action.run(input),
+  }
+}
+
 export const providerUiRegistry = createProviderUiRegistry()

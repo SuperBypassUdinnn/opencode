@@ -48,6 +48,7 @@ import {
   formValidateValue,
   type FormAnswerField,
 } from "../util/form"
+import { mergeProviderAuthOptions, providerUiRegistry } from "../plugin/provider-ui"
 
 const INTEGRATION_PRIORITY: Record<string, number> = {
   opencode: 0,
@@ -153,7 +154,7 @@ export function DialogIntegration(
   })
 
   const options = createMemo(() => {
-    return integrations().map((integration) => {
+    const standard = integrations().map((integration) => {
       const members = integrationMembers(integration, list())
       const choices = connectChoices(members)
       const credentials = members.flatMap(credentialConnections)
@@ -183,6 +184,19 @@ export function DialogIntegration(
         },
       }
     })
+    if (props.integrationID !== undefined) return standard
+    return mergeProviderAuthOptions(standard, providerUiRegistry.authEntries(), {
+      success: theme.text.feedback.success.base,
+      warning: theme.text.feedback.warning.base,
+      error: theme.text.feedback.error.base,
+    }).map((option) =>
+      "gutterColor" in option
+        ? {
+            ...option,
+            gutter: option.gutterColor ? () => <text fg={option.gutterColor}>✓</text> : undefined,
+          }
+        : option,
+    )
   })
 
   return (
