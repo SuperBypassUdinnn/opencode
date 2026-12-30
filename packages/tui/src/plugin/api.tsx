@@ -317,6 +317,14 @@ export function createPluginContext(input: {
           if (!selection) return
           return { providerID: selection.providerID, modelID: selection.modelID, variant: selection.variant }
         },
+        set(model, options) {
+          if (!host.local.model.available({ providerID: model.providerID, modelID: model.modelID })) return false
+          host.local.model.set({ providerID: model.providerID, modelID: model.modelID }, options)
+          if (model.variant !== undefined && host.local.model.variant.list().includes(model.variant)) {
+            host.local.model.variant.set(model.variant)
+          }
+          return true
+        },
         variant: {
           list: () => host.local.model.variant.list(),
           set(variant) {

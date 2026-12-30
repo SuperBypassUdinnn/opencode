@@ -535,6 +535,11 @@ export interface UI {
   readonly model: {
     /** The prompt's selected model; variant is undefined for the model default. Reactive when read in a Solid computation. */
     current(): { readonly providerID: string; readonly modelID: string; readonly variant?: string } | undefined
+    /** Selects an available model and optional valid variant. Returns false when the model is unavailable. */
+    set?(
+      model: { readonly providerID: string; readonly modelID: string; readonly variant?: string },
+      options?: { readonly recent?: boolean },
+    ): boolean
     readonly variant: {
       /** Variant IDs of the selected model. Reactive when read in a Solid computation. */
       list(): readonly string[]
@@ -573,6 +578,11 @@ export interface ExperimentalProviderUiRegistration {
       readonly modelID: string
     }) => void | Promise<void>
   }
+  readonly filterModel?: (input: {
+    readonly providerID: string
+    readonly modelID: string
+    readonly sessionID?: string
+  }) => boolean
   readonly onSessionCreated?: (input: {
     readonly sessionID: string
     readonly model: { readonly providerID: string; readonly modelID: string }
