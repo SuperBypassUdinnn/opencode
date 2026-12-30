@@ -575,9 +575,7 @@ impl Transcript {
             "session.step.streamed" => self.with_assistant_mut(mid, |a| {
                 a.streamed = OptTimestamp::some(d["eventCreated"].as_i64().unwrap_or(now));
             }),
-            "session.step.usage" => self.with_assistant_mut(mid, |a| {
-                if d["tokens"].is_object() { a.set_tokens(Some(Tokens::parse(&d["tokens"]))); }
-            }),
+            "session.step.usage" => self.with_assistant_mut(mid, |a| if d["tokens"].is_object() { a.set_tokens(Some(Tokens::parse(&d["tokens"]))); }),
             "session.retry.scheduled" => self.with_assistant_mut(mid, |a| a.set_retry(Retry::parse(d))),
             "session.execution.succeeded" | "session.execution.failed" | "session.execution.interrupted" => {
                 // The run ends, as the idle message the server records says (a shutdown resumes it).
