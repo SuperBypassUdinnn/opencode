@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test"
 import { createEffect, createRoot } from "solid-js"
-import { createProviderUiRegistry, providerUiRegistry } from "../src/plugin/provider-ui"
+import {
+  createProviderUiRegistry,
+  mergeProviderAuthOptions,
+  providerModelAction,
+  providerUiRegistry,
+} from "../src/plugin/provider-ui"
 
 describe("providerUi registry", () => {
   test("exports a shared singleton registry", () => {
@@ -275,5 +280,211 @@ describe("providerUi registry", () => {
 
     expect(seenAuth).toEqual([[], ["r-1"], [], ["r-2"], []])
     expect(seenAction).toStrictEqual([undefined, "switch-r", undefined, undefined, undefined])
+  })
+
+  test("mergeProviderAuthOptions skips duplicate IDs, applies semantic status colors, and runs entry callback", () => {
+    const calls: string[] = []
+    const colors = { success: "green", warning: "yellow", error: "red" } as const
+    const standard = [
+      {
+        title: "OpenAI",
+        value: "openai",
+        category: "Popular",
+      },
+    ]
+
+    const merged = mergeProviderAuthOptions(
+      standard,
+      [
+        {
+          id: "openai",
+          name: "Duplicate OpenAI",
+          status: () => ({ connected: true, summary: "should be skipped" }),
+          run: () => {
+            calls.push("dup")
+          },
+        },
+        {
+          id: "custom-ok",
+          name: "Custom OK",
+          searchText: "custom provider ok",
+          status: () => ({ connected: true, summary: "work · signed in" }),
+          run: () => {
+            calls.push("ok")
+          },
+        },
+        {
+          id: "custom-warn",
+          name: "Custom Warn",
+          category: "Providers",
+          status: () => ({ connected: true, summary: "work · expiring", attention: "warning" }),
+          run: () => {
+            calls.push("warn")
+          },
+        },
+        {
+          id: "custom-err",
+          name: "Custom Err",
+          status: () => ({ connected: false, summary: "work · benched", attention: "error" }),
+          run: () => {
+            calls.push("err")
+          },
+        },
+      ],
+      colors,
+    )
+
+    expect(merged.map((item) => item.value)).toEqual(["openai", "custom-ok", "custom-warn", "custom-err"])
+    expect(merged[0]).toEqual(standard[0])
+
+    const ok = merged[1]
+    const warn = merged[2]
+    const err = merged[3]
+    expect(ok).toMatchObject({
+      title: "Custom OK",
+      value: "custom-ok",
+      searchText: "custom provider ok",
+      category: "Services",
+      footer: "work · signed in",
+      footerColor: undefined,
+      gutterColor: "green",
+    })
+    expect(warn).toMatchObject({
+      title: "Custom Warn",
+      value: "custom-warn",
+      searchText: "custom-warn",
+      category: "Providers",
+      footer: "work · expiring",
+      footerColor: "yellow",
+      gutterColor: undefined,
+    })
+    expect(err).toMatchObject({
+      title: "Custom Err",
+      value: "custom-err",
+      searchText: "custom-err",
+      category: "Services",
+      footer: "work · benched",
+      footerColor: "red",
+      gutterColor: undefined,
+    })
+
+    if (ok && "onSelect" in ok) ok.onSelect()
+    if (warn && "onSelect" in warn) warn.onSelect()
+    if (err && "onSelect" in err) err.onSelect()
+    expect(calls).toEqual(["ok", "warn", "err"])
+  })
+
+  test("providerModelAction defaults bind to ctrl+p and invokes registered action", async () => {
+    const registry = createProviderUiRegistry()
+    const received: Array<{ providerID: string; modelID: string }> = []
+
+    registry.register("owner-default", {
+      providerID: "provider-default-bind",
+      modelPickerAction: {
+        title: "switch profile",
+        run: async (input) => {
+          received.push(input)
+        },
+      },
+    })
+    registry.register("owner-custom", {
+      providerID: "provider-custom-bind",
+      modelPickerAction: {
+        title: "manage account",
+        bind: "ctrl+g",
+        run: (input) => {
+          received.push(input)
+        },
+      },
+    })
+
+    expect(providerModelAction(registry, undefined)).toBeUndefined()
+    expect(providerModelAction(registry, "unregistered")).toBeUndefined()
+
+    const defaultAction = providerModelAction(registry, "provider-default-bind")
+    expect(defaultAction?.command).toBe("model.dialog.provider_action")
+    expect(defaultAction?.title).toBe("switch profile")
+    expect(defaultAction?.bind).toBe("ctrl+p")
+    await defaultAction?.run({ providerID: "provider-default-bind", modelID: "m1" })
+
+    const customAction = providerModelAction(registry, "provider-custom-bind")
+    expect(customAction?.bind).toBe("ctrl+g")
+    expect(customAction?.title).toBe("manage account")
+    await customAction?.run({ providerID: "provider-custom-bind", modelID: "m2" })
+
+    expect(received).toEqual([
+      { providerID: "provider-default-bind", modelID: "m1" },
+      { providerID: "provider-custom-bind", modelID: "m2" },
+    ])
+  })
+
+  test("newSession.gate waits for runOnSessionCreated before Turn-1 send and recovers on rejection", async () => {
+    const registry = createProviderUiRegistry()
+    const events: string[] = []
+    let releaseHook!: () => void
+    const hookGate = new Promise<void>((resolve) => {
+      releaseHook = resolve
+    })
+
+    registry.register("owner-gate", {
+      providerID: "provider-g",
+      onSessionCreated: async (input) => {
+        events.push(`hook:start:${input.sessionID}`)
+        await hookGate
+        events.push(`hook:end:${input.sessionID}`)
+      },
+    })
+
+    const gate = Promise.resolve({ id: "ses_gate" }).then(async (info) => {
+      events.push("env")
+      await registry.runOnSessionCreated({
+        sessionID: info.id,
+        model: { providerID: "provider-g", modelID: "model-g" },
+      })
+    })
+    const recovered: unknown[] = []
+    const dispatch = gate
+      .then(() => {
+        events.push("send")
+      })
+      .catch((error) => {
+        recovered.push(error)
+      })
+
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(events).toEqual(["env", "hook:start:ses_gate"])
+    releaseHook()
+    await dispatch
+    expect(events).toEqual(["env", "hook:start:ses_gate", "hook:end:ses_gate", "send"])
+    expect(recovered).toEqual([])
+
+    const failingRegistry = createProviderUiRegistry()
+    failingRegistry.register("owner-fail", {
+      providerID: "provider-g",
+      onSessionCreated: async () => {
+        throw new Error("profile benched")
+      },
+    })
+    const failEvents: string[] = []
+    const failRecovered: unknown[] = []
+    await Promise.resolve({ id: "ses_fail" })
+      .then(async (info) => {
+        await failingRegistry.runOnSessionCreated({
+          sessionID: info.id,
+          model: { providerID: "provider-g", modelID: "model-g" },
+        })
+      })
+      .then(() => {
+        failEvents.push("send")
+      })
+      .catch((error) => {
+        failRecovered.push(error)
+      })
+
+    expect(failEvents).toEqual([])
+    expect(failRecovered).toHaveLength(1)
+    expect(failRecovered[0]).toBeInstanceOf(Error)
+    expect((failRecovered[0] as Error).message).toBe("profile benched")
   })
 })

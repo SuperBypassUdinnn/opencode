@@ -15,6 +15,7 @@ import { useNewDesigns } from "../config"
 import { DialogFreeModels } from "./dialog-model-free"
 import { FavoriteMarker, isFreeModel, prioritizeFavorites, sortModelOptions } from "./model-options"
 import { Spinner } from "./spinner"
+import { providerModelAction, providerUiRegistry } from "../plugin/provider-ui"
 
 const signInDefaults = new Map([["google-ai-plan", { modelID: "gemini-helium", variant: "high" }]])
 
@@ -236,11 +237,24 @@ function DialogConnectedModels(props: {
       "Select model",
   )
 
+  const [focusedModel, setFocusedModel] = createSignal<{ providerID: string; modelID: string } | undefined>(undefined)
+  const focusedAction = createMemo(() => {
+    const current = local.model.current()
+    const inList =
+      current &&
+      options().some(
+        (option) => option.value.providerID === current.providerID && option.value.modelID === current.modelID,
+      )
+    const active = focusedModel() ?? (inList ? current : options()[0]?.value)
+    return providerModelAction(providerUiRegistry, active?.providerID)
+  })
+
   return (
     <DialogSelect<ReturnType<typeof options>[number]["value"]>
       searchInTitle
       titlePlaceholder="Search models"
       options={options()}
+      onMove={(option) => setFocusedModel(option.value)}
       actions={[
         {
           command: "model.dialog.provider",
@@ -259,6 +273,18 @@ function DialogConnectedModels(props: {
           title: newDesigns() ? (option) => (isFavorite(option?.value) ? "unfavorite" : "favorite") : "Favorite",
           onTrigger: (option) => {
             local.model.toggleFavorite(option.value as { providerID: string; modelID: string })
+          },
+        },
+        {
+          command: "model.dialog.provider_action",
+          bind: focusedAction()?.bind ?? "ctrl+p",
+          hidden: !focusedAction(),
+          title: (option) =>
+            providerModelAction(providerUiRegistry, option?.value.providerID)?.title ?? focusedAction()?.title ?? "",
+          onTrigger: (option) => {
+            const action = providerModelAction(providerUiRegistry, option.value.providerID)
+            if (!action) return
+            void action.run({ providerID: option.value.providerID, modelID: option.value.modelID })
           },
         },
       ]}
