@@ -3,6 +3,7 @@ import { createSignal } from "solid-js"
 
 type AuthEntry = NonNullable<ExperimentalProviderUiRegistration["auth"]>
 type ModelPickerAction = NonNullable<ExperimentalProviderUiRegistration["modelPickerAction"]>
+type ModelFilter = NonNullable<ExperimentalProviderUiRegistration["filterModel"]>
 type SessionCreatedInput = Parameters<NonNullable<ExperimentalProviderUiRegistration["onSessionCreated"]>>[0]
 
 type Entry = {
@@ -44,6 +45,13 @@ export function createProviderUiRegistry() {
       )
       .at(-1)?.registration.modelPickerAction
 
+  const modelFiltersFor = (providerID: string): readonly ModelFilter[] =>
+    entries().flatMap((entry) =>
+      entry.registration.providerID === providerID && entry.registration.filterModel !== undefined
+        ? [entry.registration.filterModel]
+        : [],
+    )
+
   const runOnSessionCreated = async (input: SessionCreatedInput) => {
     const callbacks = entries().flatMap((entry) => {
       const hook = entry.registration.onSessionCreated
@@ -59,6 +67,7 @@ export function createProviderUiRegistry() {
     release,
     authEntries,
     modelActionFor,
+    modelFiltersFor,
     runOnSessionCreated,
   }
 }
@@ -130,6 +139,28 @@ export function providerModelAction(
     bind: action.bind || DEFAULT_PROVIDER_MODEL_ACTION_BIND,
     run: (input) => action.run(input),
   }
+}
+
+export interface ProviderModelFilterInput {
+  readonly providerID: string
+  readonly modelID: string
+  readonly sessionID?: string
+}
+
+export function isProviderModelAllowed(
+  registry: Pick<ReturnType<typeof createProviderUiRegistry>, "modelFiltersFor">,
+  input: ProviderModelFilterInput,
+): boolean {
+  const filters = registry.modelFiltersFor(input.providerID)
+  if (filters.length === 0) return true
+  for (const filter of filters) {
+    try {
+      if (!filter(input)) return false
+    } catch {
+      // Fail open when a plugin filter throws.
+    }
+  }
+  return true
 }
 
 export const providerUiRegistry = createProviderUiRegistry()

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { createEffect, createRoot } from "solid-js"
 import {
   createProviderUiRegistry,
+  isProviderModelAllowed,
   mergeProviderAuthOptions,
   providerModelAction,
   providerUiRegistry,
@@ -13,6 +14,7 @@ describe("providerUi registry", () => {
     expect(typeof providerUiRegistry.release).toBe("function")
     expect(typeof providerUiRegistry.authEntries).toBe("function")
     expect(typeof providerUiRegistry.modelActionFor).toBe("function")
+    expect(typeof providerUiRegistry.modelFiltersFor).toBe("function")
     expect(typeof providerUiRegistry.runOnSessionCreated).toBe("function")
   })
 
@@ -486,5 +488,156 @@ describe("providerUi registry", () => {
     expect(failRecovered).toHaveLength(1)
     expect(failRecovered[0]).toBeInstanceOf(Error)
     expect((failRecovered[0] as Error).message).toBe("profile benched")
+  })
+
+  test("isProviderModelAllowed returns true when no filterModel is registered for the provider", () => {
+    const registry = createProviderUiRegistry()
+    expect(
+      isProviderModelAllowed(registry, {
+        providerID: "provider-a",
+        modelID: "model-1",
+        sessionID: "ses_1",
+      }),
+    ).toBe(true)
+
+    registry.register("owner-other", {
+      providerID: "provider-b",
+      filterModel: () => false,
+    })
+
+    expect(
+      isProviderModelAllowed(registry, {
+        providerID: "provider-a",
+        modelID: "model-1",
+        sessionID: "ses_1",
+      }),
+    ).toBe(true)
+    expect(
+      isProviderModelAllowed(registry, {
+        providerID: "provider-b",
+        modelID: "model-1",
+        sessionID: "ses_1",
+      }),
+    ).toBe(false)
+  })
+
+  test("isProviderModelAllowed evaluates all matching filters with sessionID and handles disposal", () => {
+    const registry = createProviderUiRegistry()
+    const seen: Array<{ providerID: string; modelID: string; sessionID?: string }> = []
+
+    const disposeFirst = registry.register("owner-1", {
+      providerID: "provider-a",
+      filterModel: (input) => {
+        seen.push(input)
+        return input.modelID !== "blocked-by-first"
+      },
+    })
+    registry.register("owner-2", {
+      providerID: "provider-a",
+      filterModel: (input) => input.sessionID !== "ses_free" || input.modelID === "basic",
+    })
+
+    expect(
+      isProviderModelAllowed(registry, {
+        providerID: "provider-a",
+        modelID: "basic",
+        sessionID: "ses_free",
+      }),
+    ).toBe(true)
+    expect(
+      isProviderModelAllowed(registry, {
+        providerID: "provider-a",
+        modelID: "pro-model",
+        sessionID: "ses_free",
+      }),
+    ).toBe(false)
+    expect(
+      isProviderModelAllowed(registry, {
+        providerID: "provider-a",
+        modelID: "pro-model",
+        sessionID: "ses_pro",
+      }),
+    ).toBe(true)
+    expect(
+      isProviderModelAllowed(registry, {
+        providerID: "provider-a",
+        modelID: "blocked-by-first",
+        sessionID: "ses_pro",
+      }),
+    ).toBe(false)
+    expect(seen).toContainEqual({
+      providerID: "provider-a",
+      modelID: "basic",
+      sessionID: "ses_free",
+    })
+
+    disposeFirst()
+    expect(
+      isProviderModelAllowed(registry, {
+        providerID: "provider-a",
+        modelID: "blocked-by-first",
+        sessionID: "ses_pro",
+      }),
+    ).toBe(true)
+  })
+
+  test("isProviderModelAllowed fails open on thrown error and still checks sibling filters", () => {
+    const registry = createProviderUiRegistry()
+    registry.register("owner-throw", {
+      providerID: "provider-a",
+      filterModel: () => {
+        throw new Error("filter crashed")
+      },
+    })
+
+    expect(
+      isProviderModelAllowed(registry, {
+        providerID: "provider-a",
+        modelID: "model-1",
+      }),
+    ).toBe(true)
+
+    registry.register("owner-deny", {
+      providerID: "provider-a",
+      filterModel: (input) => input.modelID !== "denied",
+    })
+
+    expect(
+      isProviderModelAllowed(registry, {
+        providerID: "provider-a",
+        modelID: "model-1",
+      }),
+    ).toBe(true)
+    expect(
+      isProviderModelAllowed(registry, {
+        providerID: "provider-a",
+        modelID: "denied",
+      }),
+    ).toBe(false)
+  })
+
+  test("modelFiltersFor notifies reactive observers on register, dispose, and release", () => {
+    const registry = createProviderUiRegistry()
+    const counts: number[] = []
+    const disposeRoot = createRoot((dispose) => {
+      createEffect(() => {
+        counts.push(registry.modelFiltersFor("provider-f").length)
+      })
+      return dispose
+    })
+
+    const disposeOne = registry.register("owner-1", {
+      providerID: "provider-f",
+      filterModel: () => true,
+    })
+    registry.register("owner-2", {
+      providerID: "provider-f",
+      filterModel: () => false,
+    })
+    disposeOne()
+    registry.release("owner-2")
+    disposeRoot()
+
+    expect(counts).toEqual([0, 1, 2, 1, 0])
   })
 })

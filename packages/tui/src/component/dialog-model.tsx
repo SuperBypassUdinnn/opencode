@@ -11,11 +11,17 @@ import { useConnected } from "./use-connected"
 import { useData } from "../context/data"
 import { modelPreferenceKey } from "../model-preference"
 import { useLocation } from "../context/location"
+import { useRoute } from "../context/route"
 import { useNewDesigns } from "../config"
 import { DialogFreeModels } from "./dialog-model-free"
 import { FavoriteMarker, isFreeModel, prioritizeFavorites, sortModelOptions } from "./model-options"
 import { Spinner } from "./spinner"
-import { DEFAULT_PROVIDER_MODEL_ACTION_BIND, providerModelAction, providerUiRegistry } from "../plugin/provider-ui"
+import {
+  DEFAULT_PROVIDER_MODEL_ACTION_BIND,
+  isProviderModelAllowed,
+  providerModelAction,
+  providerUiRegistry,
+} from "../plugin/provider-ui"
 
 const signInDefaults = new Map([["google-ai-plan", { modelID: "gemini-helium", variant: "high" }]])
 
@@ -83,6 +89,7 @@ function DialogConnectedModels(props: {
   const newDesigns = useNewDesigns()
   const data = useData()
   const location = useLocation()
+  const route = useRoute()
   const [query, setQuery] = createSignal("")
   // Under new designs, favoriting does not reorder the list until the dialog is reopened.
   const favoritesAtOpen = [...local.model.favorite()]
@@ -104,6 +111,16 @@ function DialogConnectedModels(props: {
     () => new Map((data.location.provider.list(location.ref) ?? []).map((item) => [item.id, item])),
   )
   const models = createMemo(() => data.location.model.list(location.ref) ?? [])
+  const visibleModels = createMemo(() => {
+    const sessionID = route.data.type === "session" ? route.data.sessionID : undefined
+    return models().filter((model) =>
+      isProviderModelAllowed(providerUiRegistry, {
+        providerID: model.providerID,
+        modelID: model.id,
+        sessionID,
+      }),
+    )
+  })
 
   // Right after a sign-in, some providers are still discovering their models, such as a LiteLLM proxy's deployments,
   // so an empty list says it is loading for a while before saying it is empty. A gateway such as LiteLLM adds its
@@ -128,7 +145,7 @@ function DialogConnectedModels(props: {
   // rebuilding one per model on every key.
   const modelOptions = createMemo(() =>
     sortModelOptions(
-      models()
+      visibleModels()
         .filter((model) => model.status !== "deprecated")
         .filter(
           (model) =>
@@ -181,7 +198,7 @@ function DialogConnectedModels(props: {
     function toOptions(items: typeof favorites, category: string) {
       if (!showSections) return []
       return items.flatMap((item) => {
-        const model = models().find((model) => model.providerID === item.providerID && model.id === item.modelID)
+        const model = visibleModels().find((model) => model.providerID === item.providerID && model.id === item.modelID)
         if (!model) return []
         const provider = providers().get(model.providerID)
         return [
