@@ -272,16 +272,48 @@ pub fn usage(
         ratio.is_finite().then(|| ratio.round() as i64)
     });
     let running_without_cache = running && tokens.cache.read <= 0.0 && tokens.cache.write <= 0.0;
-    let has_cache_support = !running_without_cache
-        && (tokens.cache.read > 0.0
-            || tokens.cache.write > 0.0
-            || messages.iter().any(has_cache_tokens)
-            || model
-                .is_some_and(|model| model.cost.iter().any(|tier| tier.cache.read > 0.0 || tier.cache.write > 0.0)));
-    let cache_hit =
-        has_cache_support.then(|| cache_hit_percent(tokens.input, tokens.cache.read, tokens.cache.write)).flatten();
-    let cold_start = has_cache_support && cache_hit.is_some() && tokens.cache.read <= 0.0;
+    let (cache_hit, cold_start) = if running_without_cache {
+        // Progressive occupancy-only updates (e.g. ACP usage_update) omit cache counters mid-turn;
+        // preserve the most recent completed reply's cache state within this compaction epoch instead of hiding the line.
+        last_completed_cache_state(&messages[start..index], messages, model)
+    } else {
+        cache_state(tokens.input, tokens.cache.read, tokens.cache.write, messages, model)
+    };
     (Some(Usage { tokens: total, percent, window: context, cache_hit_percent: cache_hit, cold_start }), index)
+}
+
+fn cache_state(
+    input: f64,
+    cache_read: f64,
+    cache_write: f64,
+    messages: &[SessionMessageInfo],
+    model: Option<&ModelInfo>,
+) -> (Option<f64>, bool) {
+    let has_cache_support = cache_read > 0.0
+        || cache_write > 0.0
+        || messages.iter().any(has_cache_tokens)
+        || model.is_some_and(|model| model.cost.iter().any(|tier| tier.cache.read > 0.0 || tier.cache.write > 0.0));
+    let hit = has_cache_support.then(|| cache_hit_percent(input, cache_read, cache_write)).flatten();
+    let cold = has_cache_support && hit.is_some() && cache_read <= 0.0;
+    (hit, cold)
+}
+
+fn last_completed_cache_state(
+    messages: &[SessionMessageInfo],
+    all_messages: &[SessionMessageInfo],
+    model: Option<&ModelInfo>,
+) -> (Option<f64>, bool) {
+    messages
+        .iter()
+        .rev()
+        .find_map(|message| match message {
+            SessionMessageInfo::Assistant(assistant) if assistant.time.completed.is_some() => {
+                let tokens = assistant.tokens.as_ref()?;
+                Some(cache_state(tokens.input, tokens.cache.read, tokens.cache.write, all_messages, model))
+            }
+            _ => None,
+        })
+        .unwrap_or((None, false))
 }
 
 fn has_cache_tokens(message: &SessionMessageInfo) -> bool {
@@ -407,5 +439,137 @@ mod tests {
         assert_eq!(store.families.get(), 2);
         last.update(&store, &changed("ses_new"), false);
         assert_eq!(store.families.get(), 3);
+    }
+
+    fn assistant(
+        id: &str,
+        completed: Option<i64>,
+        input: f64,
+        cache_read: f64,
+        cache_write: f64,
+    ) -> SessionMessageInfo {
+        let time = match completed {
+            Some(done) => serde_json::json!({ "created": 1, "completed": done }),
+            None => serde_json::json!({ "created": 1 }),
+        };
+        serde_json::from_value(serde_json::json!({
+            "id": id,
+            "type": "assistant",
+            "agent": "build",
+            "model": { "providerID": "antigravity-acp", "id": "gemini-helium" },
+            "time": time,
+            "content": [],
+            "tokens": {
+                "input": input,
+                "output": 0,
+                "reasoning": 0,
+                "cache": { "read": cache_read, "write": cache_write }
+            }
+        }))
+        .unwrap()
+    }
+
+    fn completed_compaction(id: &str) -> SessionMessageInfo {
+        serde_json::from_value(serde_json::json!({
+            "id": id,
+            "type": "compaction",
+            "status": "completed",
+            "reason": "auto",
+            "summary": "sum",
+            "time": { "created": 2 }
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn running_without_cache_preserves_last_completed_cache_hit() {
+        let messages = vec![assistant("msg_1", Some(10), 10.0, 90.0, 0.0), assistant("msg_2", None, 120.0, 0.0, 0.0)];
+        let (result, index) = usage(&messages, None, None);
+        let result = result.expect("usage");
+        assert_eq!(index, 1);
+        assert_eq!(result.tokens, 120.0);
+        assert_eq!(result.cache_hit_percent, Some(90.0));
+        assert!(!result.cold_start);
+    }
+
+    #[test]
+    fn running_without_cache_hides_cache_without_completed_history() {
+        let first_only = vec![assistant("msg_1", None, 50.0, 0.0, 0.0)];
+        let first_usage = usage(&first_only, None, None).0.expect("usage");
+        assert_eq!(first_usage.cache_hit_percent, None);
+        assert!(!first_usage.cold_start);
+    }
+
+    #[test]
+    fn running_with_cache_uses_live_ratio() {
+        let live_cache = vec![assistant("msg_1", Some(10), 10.0, 90.0, 0.0), assistant("msg_2", None, 50.0, 50.0, 0.0)];
+        let live_usage = usage(&live_cache, None, None).0.expect("usage");
+        assert_eq!(live_usage.cache_hit_percent, Some(50.0));
+        assert!(!live_usage.cold_start);
+    }
+
+    #[test]
+    fn running_without_cache_does_not_cross_compaction() {
+        let after_compaction = vec![
+            assistant("msg_1", Some(10), 10.0, 90.0, 0.0),
+            completed_compaction("msg_cmp"),
+            assistant("msg_2", None, 80.0, 0.0, 0.0),
+        ];
+        let post_usage = usage(&after_compaction, None, None).0.expect("usage");
+        assert_eq!(post_usage.cache_hit_percent, None);
+        assert!(!post_usage.cold_start);
+    }
+
+    #[test]
+    fn running_without_cache_preserves_latest_completed_reply() {
+        let messages = vec![
+            assistant("msg_1", Some(10), 10.0, 90.0, 0.0),
+            assistant("msg_2", Some(20), 50.0, 50.0, 0.0),
+            assistant("msg_3", None, 120.0, 0.0, 0.0),
+        ];
+        let result = usage(&messages, None, None).0.expect("usage");
+        assert_eq!(result.cache_hit_percent, Some(50.0));
+        assert!(!result.cold_start);
+    }
+
+    #[test]
+    fn running_without_cache_preserves_latest_completed_cold_start() {
+        let messages = vec![
+            assistant("msg_1", Some(10), 10.0, 90.0, 0.0),
+            assistant("msg_2", Some(20), 80.0, 0.0, 0.0),
+            assistant("msg_3", None, 120.0, 0.0, 0.0),
+        ];
+        let result = usage(&messages, None, None).0.expect("usage");
+        assert_eq!(result.cache_hit_percent, Some(0.0));
+        assert!(result.cold_start);
+    }
+
+    #[test]
+    fn running_without_cache_preserves_cache_write_only_state() {
+        let messages = vec![assistant("msg_1", Some(10), 80.0, 0.0, 20.0), assistant("msg_2", None, 120.0, 0.0, 0.0)];
+        let result = usage(&messages, None, None).0.expect("usage");
+        assert_eq!(result.cache_hit_percent, Some(0.0));
+        assert!(result.cold_start);
+    }
+
+    #[test]
+    fn running_without_cache_respects_revert_boundary() {
+        let messages = vec![
+            assistant("msg_1", Some(10), 10.0, 90.0, 0.0),
+            assistant("msg_2", None, 120.0, 0.0, 0.0),
+            assistant("msg_boundary", Some(30), 50.0, 0.0, 0.0),
+        ];
+        let result = usage(&messages, None, Some("msg_boundary")).0.expect("usage");
+        assert_eq!(result.cache_hit_percent, Some(90.0));
+        assert!(!result.cold_start);
+    }
+
+    #[test]
+    fn completed_cold_start_reports_zero_when_history_exists() {
+        let cold_done =
+            vec![assistant("msg_1", Some(10), 10.0, 90.0, 0.0), assistant("msg_2", Some(20), 80.0, 0.0, 0.0)];
+        let cold_usage = usage(&cold_done, None, None).0.expect("usage");
+        assert_eq!(cold_usage.cache_hit_percent, Some(0.0));
+        assert!(cold_usage.cold_start);
     }
 }
