@@ -54,6 +54,10 @@ export const registerIntegrationPolicy = Effect.fn(function* (input: {
         list: () => Effect.die("unused mcp.list"),
         transform: (callback) => input.mcp?.transform(callback) ?? Effect.succeed({ dispose: Effect.void }),
         reload: () => input.mcp?.reload() ?? Effect.void,
+        resources: () => Effect.die("unused mcp.resources"),
+        readResource: () => Effect.die("unused mcp.readResource"),
+        prompts: () => Effect.die("unused mcp.prompts"),
+        prompt: () => Effect.die("unused mcp.prompt"),
       },
       skill: {
         list: () => Effect.die("unused skill.list"),

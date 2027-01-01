@@ -12,6 +12,7 @@ import { Plugin } from "@opencode/core/plugin"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { Rpc } from "@opencode/core/rpc"
 import { Event } from "@opencode/schema/config"
+import { McpEvent } from "@opencode/schema/mcp-event"
 import { PluginModule } from "@opencode/core/plugin/module"
 import { Session } from "@opencode/core/session"
 import { SessionSchema } from "@opencode/core/session/schema"
@@ -914,6 +915,40 @@ it.effect("host event subscriptions deliver requested rpc types and ignore unkno
 
     expect(Array.from(yield* Fiber.join(fiber)).map((event) => [event.type, event.data])).toEqual([
       ["rpc.test.ping", { value: 1 }],
+    ])
+  }),
+)
+
+it.effect("host event subscriptions deliver mcp.prompts.changed and reject mcp.tools.changed", () =>
+  Effect.gen(function* () {
+    const bus = yield* Bus.Service
+    const host = yield* PluginHost.make(yield* Plugin.Service, "test")
+    const warnings: unknown[] = []
+    const subscribeUnknown = host.event.subscribe as (input: {
+      readonly types: ReadonlyArray<string>
+    }) => ReturnType<typeof host.event.subscribe>
+    const fiber = yield* subscribeUnknown({ types: ["mcp.prompts.changed", "mcp.tools.changed"] })
+      .pipe(
+        Stream.take(1),
+        Stream.runCollect,
+        Effect.forkScoped({ startImmediately: true }),
+        Effect.provide(
+          Logger.layer([
+            Logger.make((entry) => {
+              if (entry.logLevel === "Warn") warnings.push(entry.message)
+            }),
+          ]),
+        ),
+      )
+
+    yield* bus.publish(McpEvent.ToolsChanged, { server: "srv" })
+    yield* bus.publish(McpEvent.PromptsChanged, { server: "srv" })
+
+    expect(Array.from(yield* Fiber.join(fiber)).map((event) => [event.type, event.data])).toEqual([
+      ["mcp.prompts.changed", { server: "srv" }],
+    ])
+    expect(warnings).toEqual([
+      ["ignoring unknown event types", { pluginID: "test", types: ["mcp.tools.changed"] }],
     ])
   }),
 )

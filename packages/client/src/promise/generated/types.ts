@@ -2591,6 +2591,15 @@ export type McpResourcesChanged = {
   data: { server: string }
 }
 
+export type McpPromptsChanged = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "mcp.prompts.changed"
+  location?: LocationRef
+  data: { server: string }
+}
+
 export type ExperimentalMcpEvent = {
   id: EventID
   created: number
@@ -3655,6 +3664,7 @@ export type V2Event =
   | VcsBranchUpdated
   | McpStatusChanged
   | McpResourcesChanged
+  | McpPromptsChanged
   | ExperimentalMcpEvent
   | ExperimentalSpaceResync
   | ExperimentalSpaceUpdated
@@ -5338,6 +5348,7 @@ export type EventSubscribeInput = {
         | "vcs.branch.updated"
         | "mcp.status.changed"
         | "mcp.resources.changed"
+        | "mcp.prompts.changed"
         | "experimental.mcp.event"
         | `${"rpc."}${string}`
       >

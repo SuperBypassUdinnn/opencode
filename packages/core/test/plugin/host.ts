@@ -126,6 +126,10 @@ export function host(overrides: Overrides = {}): Plugin.Context {
       list: () => Effect.die("unused mcp.list"),
       transform: () => Effect.die("unused mcp.transform"),
       reload: () => Effect.die("unused mcp.reload"),
+      resources: () => Effect.die("unused mcp.resources"),
+      readResource: () => Effect.die("unused mcp.readResource"),
+      prompts: () => Effect.die("unused mcp.prompts"),
+      prompt: () => Effect.die("unused mcp.prompt"),
     },
     permission: overrides.permission ?? {
       hook: () => Effect.die("unused permission.hook"),
