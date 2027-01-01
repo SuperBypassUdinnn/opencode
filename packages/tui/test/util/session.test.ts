@@ -134,7 +134,7 @@ test("jobProgress shows the share done, else the step the job names", () => {
   expect(jobProgress({ phase: "finalizing" })).toBe("finalizing")
 })
 
-test("contextUsage suppresses cold-start cache warnings on running steps with unpopulated cache counts", () => {
+test("contextUsage preserves previous cache hit as stale on running steps without cache counts", () => {
   const previous: SessionMessageAssistant = {
     id: "msg_prev",
     type: "assistant",
@@ -159,7 +159,54 @@ test("contextUsage suppresses cold-start cache warnings on running steps with un
     percent: undefined,
     promptTokens: 240_000,
     cacheRead: 0,
+    cacheHitPercent: 95,
+    cacheStale: true,
+    coldStart: false,
+  })
+
+  // Without prior completed usage in the same compaction epoch, keep cache hidden and avoid false cold-start.
+  expect(contextUsage([running], undefined)).toEqual({
+    tokens: 240_000,
+    percent: undefined,
+    promptTokens: 240_000,
+    cacheRead: 0,
     cacheHitPercent: undefined,
+    cacheStale: false,
+    coldStart: false,
+  })
+
+  const afterCompaction: SessionMessageInfo[] = [
+    previous,
+    {
+      id: "msg_cmp",
+      type: "compaction",
+      status: "completed",
+      reason: "auto",
+      summary: "summary",
+      time: { created: 2 },
+    } as SessionMessageInfo,
+    running,
+  ]
+  expect(contextUsage(afterCompaction, undefined)).toMatchObject({
+    cacheHitPercent: undefined,
+    cacheStale: false,
+    coldStart: false,
+  })
+
+  // Respect revert boundary when resolving the previous completed cache hit.
+  const reverted: SessionMessageInfo[] = [
+    previous,
+    running,
+    {
+      ...previous,
+      id: "msg_boundary",
+      time: { created: 4, completed: 5 },
+      tokens: { input: 50_000, output: 100, reasoning: 0, cache: { read: 50_000, write: 0 } },
+    },
+  ]
+  expect(contextUsage(reverted, undefined, "msg_boundary")).toMatchObject({
+    cacheHitPercent: 95,
+    cacheStale: true,
     coldStart: false,
   })
 
@@ -173,6 +220,7 @@ test("contextUsage suppresses cold-start cache warnings on running steps with un
     tokens: 240_250,
     cacheRead: 228_000,
     cacheHitPercent: 95,
+    cacheStale: false,
     coldStart: false,
   })
 })

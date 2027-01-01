@@ -1,4 +1,4 @@
-import type { JobInfo, ModelInfo, SessionMessageInfo } from "@opencode/client"
+import type { JobInfo, ModelInfo, SessionMessageAssistant, SessionMessageInfo } from "@opencode/client"
 import { lastAssistantWithUsage } from "@opencode/client/solid"
 import { SessionTurn } from "@opencode/util/session-turn"
 import { Locale } from "./locale"
@@ -44,6 +44,30 @@ export function sessionFamily<T extends SessionNode>(sessions: readonly T[], ses
   return walk(root(current).id, [])
 }
 
+function lastCompletedCachePercent(
+  messages: ReadonlyArray<SessionMessageInfo>,
+  lastID: string,
+  boundary: string | undefined,
+  supportsCache: (tokens: NonNullable<SessionMessageAssistant["tokens"]>) => boolean,
+) {
+  const boundaryIndex = boundary ? messages.findIndex((message) => message.id === boundary) : -1
+  if (boundary && boundaryIndex === -1) return undefined
+  const end = boundaryIndex === -1 ? messages.length : boundaryIndex
+  const compactionIndex = messages.findLastIndex(
+    (message, index) => message.type === "compaction" && message.status === "completed" && index < end,
+  )
+  const lastIndex = messages.findIndex((message) => message.id === lastID)
+  const limit = lastIndex === -1 ? end : Math.min(end, lastIndex)
+
+  for (let index = limit - 1; index > compactionIndex; index -= 1) {
+    const message = messages[index]
+    if (message?.type !== "assistant" || message.time?.completed === undefined || !message.tokens) continue
+    if (!supportsCache(message.tokens)) return undefined
+    return SessionTurn.cacheHitPercent(message.tokens)
+  }
+  return undefined
+}
+
 export function contextUsage(
   messages: ReadonlyArray<SessionMessageInfo>,
   models: ReadonlyArray<ModelInfo> | undefined,
@@ -62,22 +86,29 @@ export function contextUsage(
     last.time.completed === undefined &&
     last.tokens.cache.read <= 0 &&
     last.tokens.cache.write <= 0
-  const hasCacheSupport =
-    !runningWithoutCache &&
-    (last.tokens.cache.read > 0 ||
-      last.tokens.cache.write > 0 ||
-      messages.some(
-        (message) =>
-          message.type === "assistant" && ((message.tokens?.cache.read ?? 0) > 0 || (message.tokens?.cache.write ?? 0) > 0),
-      ) ||
-      Boolean(model?.cost?.some((tier) => tier.cache.read > 0 || tier.cache.write > 0)))
-  const cacheHitPercent = hasCacheSupport ? SessionTurn.cacheHitPercent(last.tokens) : undefined
+  const historyHasCache =
+    messages.some(
+      (message) =>
+        message.type === "assistant" && ((message.tokens?.cache.read ?? 0) > 0 || (message.tokens?.cache.write ?? 0) > 0),
+    ) || Boolean(model?.cost?.some((tier) => tier.cache.read > 0 || tier.cache.write > 0))
+  const supportsCache = (current: NonNullable<SessionMessageAssistant["tokens"]>) =>
+    current.cache.read > 0 || current.cache.write > 0 || historyHasCache
+  const hasCacheSupport = !runningWithoutCache && supportsCache(last.tokens)
+  const previousCacheHitPercent = runningWithoutCache
+    ? lastCompletedCachePercent(messages, last.id, boundary, supportsCache)
+    : undefined
+  const cacheHitPercent = runningWithoutCache
+    ? previousCacheHitPercent
+    : hasCacheSupport
+      ? SessionTurn.cacheHitPercent(last.tokens)
+      : undefined
   return {
     tokens,
     percent: model?.limit.context ? Math.round((tokens / model.limit.context) * 100) : undefined,
     promptTokens,
     cacheRead: Math.max(0, last.tokens.cache.read),
     cacheHitPercent,
+    cacheStale: previousCacheHitPercent !== undefined,
     coldStart: hasCacheSupport && promptTokens > 0 && last.tokens.cache.read <= 0,
   }
 }
