@@ -178,6 +178,98 @@ export const ResourceContent = Schema.Struct({
   contents: Schema.Array(ResourceContentPart),
 }).annotate({ identifier: "Mcp.ResourceContent" })
 
+export interface PromptArgument extends Schema.Schema.Type<typeof PromptArgument> {}
+export const PromptArgument = Schema.Struct({
+  name: Schema.String,
+  description: optional(Schema.String),
+  required: optional(Schema.Boolean),
+}).annotate({ identifier: "Mcp.PromptArgument" })
+
+export interface Prompt extends Schema.Schema.Type<typeof Prompt> {}
+export const Prompt = Schema.Struct({
+  server: Schema.String,
+  name: Schema.String,
+  title: optional(Schema.String),
+  description: optional(Schema.String),
+  arguments: optional(Schema.Array(PromptArgument)),
+}).annotate({ identifier: "Mcp.Prompt" })
+
+export const PromptTextContent = Schema.Struct({
+  type: Schema.Literal("text"),
+  text: Schema.String,
+  _meta: optional(Meta),
+}).annotate({ identifier: "Mcp.PromptTextContent" })
+export type PromptTextContent = typeof PromptTextContent.Type
+
+export const PromptImageContent = Schema.Struct({
+  type: Schema.Literal("image"),
+  data: Schema.String,
+  mimeType: Schema.String,
+  _meta: optional(Meta),
+}).annotate({ identifier: "Mcp.PromptImageContent" })
+export type PromptImageContent = typeof PromptImageContent.Type
+
+export const PromptAudioContent = Schema.Struct({
+  type: Schema.Literal("audio"),
+  data: Schema.String,
+  mimeType: Schema.String,
+  _meta: optional(Meta),
+}).annotate({ identifier: "Mcp.PromptAudioContent" })
+export type PromptAudioContent = typeof PromptAudioContent.Type
+
+export const PromptResourceLinkContent = Schema.Struct({
+  type: Schema.Literal("resource_link"),
+  uri: Schema.String,
+  name: Schema.String,
+  title: optional(Schema.String),
+  description: optional(Schema.String),
+  mimeType: optional(Schema.String),
+  _meta: optional(Meta),
+}).annotate({ identifier: "Mcp.PromptResourceLinkContent" })
+export type PromptResourceLinkContent = typeof PromptResourceLinkContent.Type
+
+export const PromptEmbeddedResourceContent = Schema.Struct({
+  type: Schema.Literal("resource"),
+  resource: Schema.Union([
+    Schema.Struct({
+      uri: Schema.String,
+      text: Schema.String,
+      mimeType: optional(Schema.String),
+      _meta: optional(Meta),
+    }),
+    Schema.Struct({
+      uri: Schema.String,
+      blob: Schema.String,
+      mimeType: optional(Schema.String),
+      _meta: optional(Meta),
+    }),
+  ]),
+  _meta: optional(Meta),
+}).annotate({ identifier: "Mcp.PromptEmbeddedResourceContent" })
+export type PromptEmbeddedResourceContent = typeof PromptEmbeddedResourceContent.Type
+
+export const PromptMessageContent = Schema.Union([
+  PromptTextContent,
+  PromptImageContent,
+  PromptAudioContent,
+  PromptResourceLinkContent,
+  PromptEmbeddedResourceContent,
+]).pipe(Schema.toTaggedUnion("type"), Schema.annotate({ identifier: "Mcp.PromptMessageContent" }))
+export type PromptMessageContent = typeof PromptMessageContent.Type
+
+export interface PromptMessage extends Schema.Schema.Type<typeof PromptMessage> {}
+export const PromptMessage = Schema.Struct({
+  role: Schema.Literals(["user", "assistant"]),
+  content: PromptMessageContent,
+}).annotate({ identifier: "Mcp.PromptMessage" })
+
+export interface PromptResult extends Schema.Schema.Type<typeof PromptResult> {}
+export const PromptResult = Schema.Struct({
+  description: optional(Schema.String),
+  messages: Schema.Array(PromptMessage),
+  _meta: optional(Meta),
+}).annotate({ identifier: "Mcp.PromptResult" })
+
 /** The MCP Apps extension, which servers check before attaching views to their tools. */
 export const APP_EXTENSION = "io.modelcontextprotocol/ui"
 /** The type of an MCP App's view, an HTML document. */

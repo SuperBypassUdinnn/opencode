@@ -76,8 +76,8 @@ export interface ServerInstructions {
 export type Tool = McpClient.Tool & { readonly server: ServerName; readonly codemode?: boolean }
 export type ToolResultContent = McpClient.CallToolContent
 export type ToolResult = McpClient.CallToolResult
-export type Prompt = McpClient.Prompt & { readonly server: ServerName }
-export type PromptResult = McpClient.GetPromptResult
+export type Prompt = Mcp.Prompt
+export type PromptResult = Mcp.PromptResult
 /** Experimental: a skill entry a server lists through MCP Skills, a beta extension. */
 export interface Skill {
   readonly server: ServerName
@@ -1554,16 +1554,33 @@ export const layer = (options?: Options) =>
         prompts: Effect.fn("MCP.prompts")(function* () {
           return Array.from(entries)
             .flatMap(([server, entry]) =>
-              (entry.connection.prompts ?? []).map((prompt): Prompt => ({ ...prompt, server })),
+              (entry.connection.prompts ?? []).map((prompt) =>
+                Mcp.Prompt.make({
+                  server,
+                  name: prompt.name,
+                  title: prompt.title,
+                  description: prompt.description,
+                  arguments: prompt.arguments,
+                }),
+              ),
             )
             .toSorted((a, b) => a.server.localeCompare(b.server) || a.name.localeCompare(b.name))
         }),
         prompt: Effect.fn("MCP.prompt")(function* (input) {
           const target = yield* connected(ServerName.make(input.server))
           if (!target.client) return undefined
-          return yield* target.entry.connection.recovering(target.client, (connection) =>
+          const result = yield* target.entry.connection.recovering(target.client, (connection) =>
             connection.prompt({ name: input.name, args: input.args }),
           )
+          if (!result) return undefined
+          return Mcp.PromptResult.make({
+            description: result.description,
+            messages: result.messages.map((message) => ({
+              role: message.role,
+              content: message.content,
+            })),
+            _meta: result._meta,
+          })
         }),
         resourceCatalog: Effect.fn("MCP.resourceCatalog")(function* () {
           const empty = ResourceCatalog.make({ resources: [], templates: [] })
