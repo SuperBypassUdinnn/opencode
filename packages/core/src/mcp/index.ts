@@ -59,7 +59,7 @@ import { McpTarget } from "./target.js"
 
 export const ServerName = Schema.String.pipe(Schema.brand("MCP.ServerName"))
 export type ServerName = typeof ServerName.Type
-export const PromptsChanged = ephemeral({ type: "mcp.prompts.changed", schema: { server: Schema.String } })
+export const PromptsChanged = McpEvent.PromptsChanged
 /** Experimental: a server's MCP Skills list changed. */
 export const SkillsChanged = ephemeral({ type: "mcp.skills.changed", schema: { server: Schema.String } })
 
@@ -185,7 +185,7 @@ const URL_ELICITATION_FIELD_KEY = "elicitation"
 const changes = {
   tools: McpEvent.ToolsChanged,
   resources: McpEvent.ResourcesChanged,
-  prompts: PromptsChanged,
+  prompts: McpEvent.PromptsChanged,
   skills: SkillsChanged,
 } satisfies Record<McpConnection.Kind, unknown>
 

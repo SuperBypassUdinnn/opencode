@@ -37,6 +37,7 @@ describe("public event manifest", () => {
     expect(EventManifest.Latest.get("agent.updated")).toBe(Agent.Event.Updated)
     expect(EventManifest.Server.get("mcp.status.changed")).toBe(McpEvent.StatusChanged)
     expect(EventManifest.Server.get("mcp.resources.changed")).toBe(McpEvent.ResourcesChanged)
+    expect(EventManifest.Server.get("mcp.prompts.changed")).toBe(McpEvent.PromptsChanged)
     expect(EventManifest.Server.get("experimental.mcp.event")).toBe(McpEvent.ExperimentalEvent)
     expect(EventManifest.Server.has("experimental.mcp.subscription.changed")).toBe(false)
     expect(EventManifest.Server.get("session.created")).toBe(SessionEvent.Created)
@@ -73,6 +74,7 @@ describe("public event manifest", () => {
     expect(McpEvent.Definitions).toEqual([
       McpEvent.ToolsChanged,
       McpEvent.ResourcesChanged,
+      McpEvent.PromptsChanged,
       McpEvent.StatusChanged,
       McpEvent.ExperimentalEvent,
       McpEvent.ExperimentalSubscriptionChanged,

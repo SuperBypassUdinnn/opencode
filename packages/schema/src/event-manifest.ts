@@ -85,6 +85,7 @@ export const ServerDefinitions = Event.inventory(
   ...VcsEvent.Definitions,
   McpEvent.StatusChanged,
   McpEvent.ResourcesChanged,
+  McpEvent.PromptsChanged,
   McpEvent.ExperimentalEvent,
 )
 export const Server = Event.latest(ServerDefinitions)

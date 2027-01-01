@@ -2187,6 +2187,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Change the agent the session uses from its next model call on.",
@@ -2255,6 +2265,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
                 }
               }
             }
@@ -2583,6 +2603,16 @@
                       "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
                     }
                   ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
                 }
               }
             }
@@ -3261,11 +3291,18 @@
             }
           },
           "409": {
-            "description": "SessionBusyError",
+            "description": "ConflictError | SessionBusyError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SessionBusyErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ConflictErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionBusyErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -11854,6 +11891,7 @@
                     "vcs.branch.updated",
                     "mcp.status.changed",
                     "mcp.resources.changed",
+                    "mcp.prompts.changed",
                     "experimental.mcp.event"
                   ]
                 },
@@ -11972,6 +12010,7 @@
                           "vcs.branch.updated",
                           "mcp.status.changed",
                           "mcp.resources.changed",
+                          "mcp.prompts.changed",
                           "experimental.mcp.event"
                         ]
                       },
@@ -32686,6 +32725,9 @@
             "$ref": "#/components/schemas/mcp.resources.changed"
           },
           {
+            "$ref": "#/components/schemas/mcp.prompts.changed"
+          },
+          {
             "$ref": "#/components/schemas/experimental.mcp.event"
           },
           {
@@ -33940,6 +33982,39 @@
             "not": {
               "type": "null"
             }
+          }
+        },
+        "required": ["id", "created", "type", "data"],
+        "additionalProperties": false
+      },
+      "mcp.prompts.changed": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Event.ID"
+          },
+          "created": {
+            "type": "number"
+          },
+          "metadata": {
+            "type": "object"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["mcp.prompts.changed"]
+          },
+          "location": {
+            "$ref": "#/components/schemas/Location.Ref"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "server": {
+                "type": "string"
+              }
+            },
+            "required": ["server"],
+            "additionalProperties": false
           }
         },
         "required": ["id", "created", "type", "data"],

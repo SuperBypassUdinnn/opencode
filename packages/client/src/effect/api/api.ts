@@ -2358,6 +2358,7 @@ export type EventSubscribeInput = {
         | "vcs.branch.updated"
         | "mcp.status.changed"
         | "mcp.resources.changed"
+        | "mcp.prompts.changed"
         | "experimental.mcp.event"
         | `${"rpc."}${string}`
       >
