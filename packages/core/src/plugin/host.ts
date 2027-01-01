@@ -222,13 +222,25 @@ export const makeFactory = Effect.fn("PluginHost.makeFactory")(function* (plugin
       }),
     )
 
+  const mapContentErrors = <A, R>(
+    effect: Effect.Effect<A, Permission.Error | NotFoundError | Mcp.NotFoundError | Error, R>,
+  ) =>
+    effect.pipe(
+      Effect.catchTags({
+        "Permission.BlockedError": (error) => Effect.fail(new Tool.Error({ message: error.message, error })),
+        "Permission.CorrectedError": (error) => Effect.fail(new Tool.Error({ message: error.feedback, error })),
+        "Session.NotFoundError": (error) =>
+          Effect.fail(new Tool.Error({ message: `Session not found: ${error.sessionID}`, error })),
+      }),
+    )
+
   // MCP content reads assert permissions on the session's Location before calling Mcp.Service.
-  // Permission failures are mapped to Tool.Error at each call site where the error type is concrete.
   const sessionMcpContent = <A, E>(
     sessionID: string,
     assert: (
       permission: Permission.Interface,
       sessionID: Session.ID,
+      directory: AbsolutePath,
     ) => Effect.Effect<void, Permission.Error | NotFoundError>,
     use: (mcp: Mcp.Interface) => Effect.Effect<A, E>,
   ) =>
@@ -237,7 +249,7 @@ export const makeFactory = Effect.fn("PluginHost.makeFactory")(function* (plugin
         sessions.get(decodedSessionID).pipe(
           Effect.flatMap((session) => {
             const run = (mcp: Mcp.Interface, permission: Permission.Interface) =>
-              assert(permission, decodedSessionID).pipe(Effect.andThen(() => use(mcp)))
+              assert(permission, decodedSessionID, session.location.directory).pipe(Effect.andThen(() => use(mcp)))
             if (isCurrentLocation(session.location))
               return run(mcp, permission).pipe(Effect.map((data) => ({ location: locationInfo(), data })))
             return Effect.gen(function* () {
@@ -612,28 +624,22 @@ export const makeFactory = Effect.fn("PluginHost.makeFactory")(function* (plugin
             : mcp.resources({ server: input.server }),
         ),
       readResource: (input) =>
-        sessionMcpContent(
-          input.sessionID,
-          (permission, sessionID) =>
-            permission.assert(
-              {
-                sessionID,
-                action: "opencode_read_mcp_resource",
-                resources: [`${input.server}:${input.uri}`],
-                save: [`${input.server}:*`],
-                metadata: { server: input.server, uri: input.uri },
-              },
-              { directory: location.directory },
-            ),
-          (mcp) => mcp.readResource({ server: input.server, uri: input.uri }),
-        ).pipe(
-          Effect.catchTags({
-            "Permission.BlockedError": (error) => Effect.fail(new Tool.Error({ message: error.message, error })),
-            "Permission.CorrectedError": (error) =>
-              Effect.fail(new Tool.Error({ message: error.feedback, error })),
-            "Session.NotFoundError": (error) =>
-              Effect.fail(new Tool.Error({ message: `Session not found: ${error.sessionID}`, error })),
-          }),
+        mapContentErrors(
+          sessionMcpContent(
+            input.sessionID,
+            (permission, sessionID, directory) =>
+              permission.assert(
+                {
+                  sessionID,
+                  action: "opencode_read_mcp_resource",
+                  resources: [`${input.server}:${input.uri}`],
+                  save: [`${input.server}:*`],
+                  metadata: { server: input.server, uri: input.uri },
+                },
+                { directory },
+              ),
+            (mcp) => mcp.readResource({ server: input.server, uri: input.uri }),
+          ),
         ),
       prompts: (input) =>
         sessionMcp(input.sessionID, (mcp) =>
@@ -642,28 +648,22 @@ export const makeFactory = Effect.fn("PluginHost.makeFactory")(function* (plugin
             : mcp.prompts().pipe(Effect.map((all) => all.filter((prompt) => prompt.server === input.server))),
         ),
       prompt: (input) =>
-        sessionMcpContent(
-          input.sessionID,
-          (permission, sessionID) =>
-            permission.assert(
-              {
-                sessionID,
-                action: "opencode_get_mcp_prompt",
-                resources: [`${input.server}:${input.name}`],
-                save: [`${input.server}:*`],
-                metadata: { server: input.server, name: input.name },
-              },
-              { directory: location.directory },
-            ),
-          (mcp) => mcp.prompt({ server: input.server, name: input.name, args: input.args }),
-        ).pipe(
-          Effect.catchTags({
-            "Permission.BlockedError": (error) => Effect.fail(new Tool.Error({ message: error.message, error })),
-            "Permission.CorrectedError": (error) =>
-              Effect.fail(new Tool.Error({ message: error.feedback, error })),
-            "Session.NotFoundError": (error) =>
-              Effect.fail(new Tool.Error({ message: `Session not found: ${error.sessionID}`, error })),
-          }),
+        mapContentErrors(
+          sessionMcpContent(
+            input.sessionID,
+            (permission, sessionID, directory) =>
+              permission.assert(
+                {
+                  sessionID,
+                  action: "opencode_get_mcp_prompt",
+                  resources: [`${input.server}:${input.name}`],
+                  save: [`${input.server}:*`],
+                  metadata: { server: input.server, name: input.name },
+                },
+                { directory },
+              ),
+            (mcp) => mcp.prompt({ server: input.server, name: input.name, args: input.args }),
+          ),
         ),
     },
     permission: {
