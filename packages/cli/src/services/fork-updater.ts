@@ -41,6 +41,15 @@ interface Release {
   readonly assets: ReleaseAsset[]
 }
 
+type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>
+
+interface LatestReleaseCacheEntry {
+  readonly etag: string
+  readonly version: string
+}
+
+const latestReleaseCache = new Map<string, LatestReleaseCacheEntry>()
+
 async function getRelease(query: string): Promise<Release> {
   const response = await fetch(`https://api.github.com/repos/${OPENCODE_FORK_RELEASES_REPO}${query}`, { headers })
   if (response.status === 404)
@@ -52,10 +61,69 @@ async function getRelease(query: string): Promise<Release> {
   return (await response.json()) as Release
 }
 
+function versionFromReleaseLocation(location: string | null, repo: string): string | undefined {
+  if (!location) return undefined
+  let parsed: URL
+  try {
+    parsed = new URL(location, `https://github.com/${repo}/releases/latest`)
+  } catch {
+    return undefined
+  }
+  const prefix = `/${repo}/releases/tag/`.toLowerCase()
+  if (!parsed.pathname.toLowerCase().startsWith(prefix)) return undefined
+  const rawTag = parsed.pathname.slice(prefix.length).split("/")[0]
+  if (!rawTag) return undefined
+  try {
+    return decodeURIComponent(rawTag).replace(/^v/, "")
+  } catch {
+    return undefined
+  }
+}
+
+export async function resolveForkLatestVersion(
+  options: { readonly repo?: string; readonly fetchImpl?: FetchLike } = {},
+): Promise<string> {
+  const repo = options.repo ?? OPENCODE_FORK_RELEASES_REPO
+  const fetchImpl = options.fetchImpl ?? fetch
+
+  // Prefer the web /releases/latest redirect so periodic 10-minute checks avoid
+  // GitHub's 60 req/hr unauthenticated REST API rate limit.
+  try {
+    const response = await fetchImpl(`https://github.com/${repo}/releases/latest`, {
+      method: "HEAD",
+      redirect: "manual",
+      headers: { "user-agent": "opencode-fork-updater" },
+    })
+    if (response.status >= 300 && response.status < 400) {
+      const version = versionFromReleaseLocation(response.headers.get("location"), repo)
+      if (version) return version
+    }
+  } catch {
+    // Fall through to the REST lookup with ETag caching below.
+  }
+
+  const cached = latestReleaseCache.get(repo)
+  const response = await fetchImpl(`https://api.github.com/repos/${repo}/releases/latest`, {
+    headers: cached ? { ...headers, "if-none-match": cached.etag } : headers,
+  })
+  if (response.status === 304 && cached) return cached.version
+  if (response.status === 404)
+    throw failure(
+      `No fork release was found in ${repo} (/releases/latest).`,
+      "Publish a fork release first, then run opencode upgrade again.",
+    )
+  if (!response.ok) throw failure(`The GitHub release lookup returned HTTP ${response.status}.`)
+  const data = (await response.json()) as Release
+  const version = data.tag_name.replace(/^v/, "")
+  const etag = response.headers.get("etag")
+  if (etag) latestReleaseCache.set(repo, { etag, version })
+  return version
+}
+
 /** The fork release version (without the leading "v") of the repository's latest release. */
 export const forkLatestVersion = () =>
   Effect.tryPromise({
-    try: async () => (await getRelease("/releases/latest")).tag_name.replace(/^v/, ""),
+    try: () => resolveForkLatestVersion(),
     catch: mapCause,
   })
 

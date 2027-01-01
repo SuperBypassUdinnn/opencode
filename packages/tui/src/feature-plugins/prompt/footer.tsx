@@ -52,7 +52,11 @@ export function PromptFooter(props: {
       totalCost > 0 ? money.format(totalCost) : undefined,
     ].filter((item): item is string => Boolean(item))
     const extras = [
-      usage?.cacheHitPercent !== undefined && !usage.coldStart ? `${usage.cacheHitPercent}% cache` : undefined,
+      usage?.cacheHitPercent !== undefined && !usage.coldStart
+        ? usage.cacheStale
+          ? `${usage.cacheHitPercent}% cache (prev)`
+          : `${usage.cacheHitPercent}% cache`
+        : undefined,
       subagentCost > 0 ? `${money.format(subagentCost)} sub` : undefined,
     ].filter((item): item is string => Boolean(item))
     return { core, extras }

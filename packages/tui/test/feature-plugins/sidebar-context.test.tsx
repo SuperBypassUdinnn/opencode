@@ -162,3 +162,51 @@ test("sidebar shows cold start, warm cache hit %, and subagent spend breakdown",
     warm.renderer.destroy()
   }
 })
+
+test("sidebar shows previous cache hit labeled (prev) while running without cache counters", async () => {
+  const color = RGBA.fromInts(200, 200, 200)
+  const ctx = {
+    theme: { text: { base: color, muted: color } },
+    data: {
+      session: {
+        get: () => ({ location: { directory: "/workspace" }, cost: 0 }),
+        cost: () => 0,
+        message: {
+          list: () => [
+            {
+              id: "m1",
+              type: "assistant",
+              model: { providerID: "antigravity-acp", id: "gemini-helium" },
+              time: { created: 1, completed: 2 },
+              tokens: { input: 6_000, output: 50, reasoning: 0, cache: { read: 94_000, write: 0 } },
+            },
+            {
+              id: "m2",
+              type: "assistant",
+              model: { providerID: "antigravity-acp", id: "gemini-helium" },
+              time: { created: 3 },
+              tokens: { input: 120_000, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+            },
+          ],
+        },
+      },
+      location: {
+        model: { list: () => [] },
+      },
+    },
+  } as unknown as Context
+
+  const app = await testRender(() => <SidebarContext context={ctx} sessionID="s3" />, {
+    width: 42,
+    height: 10,
+  })
+  try {
+    await app.renderOnce()
+    const frame = app.captureCharFrame()
+    expect(frame).toContain("120,000 tokens")
+    expect(frame).toContain("94% cached (prev)")
+    expect(frame).not.toContain("cold start")
+  } finally {
+    app.renderer.destroy()
+  }
+})
