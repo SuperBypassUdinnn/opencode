@@ -502,7 +502,9 @@ const make = Effect.gen(function* () {
         ? wingetPackage
         : method === "brew" && installedFormula === "opencode"
           ? "opencode"
-          : (yield* release(method)).package
+          : OPENCODE_FORK_RELEASES_REPO
+            ? "opencode"
+            : (yield* release(method)).package
     const target = `${packageName}@${version}`
     if (installedPackage && packageName !== installedPackage && (method === "pnpm" || method === "yarn")) {
       return yield* Effect.fail(new Error(`Reinstall ${target} with ${method} to migrate from ${installedPackage}.`))
