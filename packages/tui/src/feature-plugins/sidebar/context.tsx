@@ -1,6 +1,7 @@
 import { Plugin } from "@opencode/plugin/tui"
 import { createMemo, Show } from "solid-js"
-import { contextUsage } from "../../util/session"
+import { providerUiRegistry } from "../../plugin/provider-ui"
+import { contextUsage, formatContextCacheLabel } from "../../util/session"
 
 const money = new Intl.NumberFormat("en-US", {
   style: "currency",
@@ -19,8 +20,15 @@ export function SidebarContext(props: { context: Plugin.Context; sessionID: stri
   })
 
   const state = createMemo(() =>
-    contextUsage(msg(), props.context.data.location.model.list(session()?.location), session()?.revert?.messageID),
+    contextUsage(msg(), props.context.data.location.model.list(session()?.location), session()?.revert?.messageID, {
+      sessionID: props.sessionID,
+      getSessionCacheState: providerUiRegistry.sessionCacheStateFor,
+    }),
   )
+  const cacheLabel = createMemo(() => {
+    const value = state()
+    return value ? formatContextCacheLabel(value, "sidebar") : undefined
+  })
 
   return (
     <Show when={state() || cost() > 0}>
@@ -35,14 +43,8 @@ export function SidebarContext(props: { context: Plugin.Context; sessionID: stri
               <Show when={value().percent !== undefined}>
                 <text fg={theme.text.muted}>{value().percent}% used</text>
               </Show>
-              <Show when={value().cacheHitPercent !== undefined}>
-                <text fg={theme.text.muted}>
-                  {value().coldStart
-                    ? "cold start · 0% cached"
-                    : value().cacheStale
-                      ? `${value().cacheHitPercent}% cached (prev)`
-                      : `${value().cacheHitPercent}% cached`}
-                </text>
+              <Show when={cacheLabel()}>
+                {(label) => <text fg={theme.text.muted}>{label()}</text>}
               </Show>
             </>
           )}

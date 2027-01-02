@@ -2,6 +2,7 @@ import type { JobInfo, SessionMessageAssistant, SessionMessageInfo } from "@open
 import { describe, expect, test } from "bun:test"
 import {
   contextUsage,
+  formatContextCacheLabel,
   jobLabel,
   jobProgress,
   listedJobs,
@@ -249,4 +250,66 @@ test("contextUsage preserves cold-start detection when message time is omitted",
     cacheHitPercent: 0,
     coldStart: true,
   })
+})
+
+test("contextUsage and formatContextCacheLabel follow cold/prev/coldStart precedence", () => {
+  const settled: SessionMessageAssistant = {
+    id: "m1",
+    type: "assistant",
+    agent: "build",
+    model: { providerID: "test-provider", id: "test-model" },
+    content: [],
+    time: { created: 1, completed: 2 },
+    tokens: { input: 6_000, output: 50, reasoning: 0, cache: { read: 94_000, write: 0 } },
+  } as unknown as SessionMessageAssistant
+
+  const coldUsage = contextUsage([settled], undefined, undefined, {
+    sessionID: "ses_1",
+    getSessionCacheState: (providerID, sessionID) =>
+      providerID === "test-provider" && sessionID === "ses_1"
+        ? { state: "cold", reason: "ttl" }
+        : undefined,
+  })
+  expect(coldUsage?.cacheHitPercent).toBe(94)
+  expect(formatContextCacheLabel(coldUsage!, "sidebar")).toBe("94% cached (cold · ttl)")
+  expect(formatContextCacheLabel(coldUsage!, "footer")).toBe("94% cache (cold)")
+
+  // Running turn without cache counters keeps (prev) above cold.
+  const running: SessionMessageAssistant = {
+    ...settled,
+    id: "m2",
+    time: { created: 3 },
+    tokens: { input: 100_000, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+  } as unknown as SessionMessageAssistant
+  const runningUsage = contextUsage([settled, running], undefined, undefined, {
+    sessionID: "ses_1",
+    getSessionCacheState: () => ({ state: "cold", reason: "idle" }),
+  })
+  expect(formatContextCacheLabel(runningUsage!, "sidebar")).toBe("94% cached (prev)")
+  expect(formatContextCacheLabel(runningUsage!, "footer")).toBe("94% cache (prev)")
+
+  // Cold start (0% last completed turn) stays dominant.
+  expect(
+    formatContextCacheLabel(
+      { cacheHitPercent: 0, coldStart: true, cacheStale: false, cacheState: { state: "cold", reason: "account" } },
+      "sidebar",
+    ),
+  ).toBe("cold start · 0% cached")
+  expect(
+    formatContextCacheLabel(
+      { cacheHitPercent: 0, coldStart: true, cacheStale: false, cacheState: { state: "cold", reason: "account" } },
+      "footer",
+    ),
+  ).toBeUndefined()
+
+  // Warm / unknown / cold without reason.
+  expect(
+    formatContextCacheLabel({ cacheHitPercent: 94, coldStart: false, cacheStale: false, cacheState: { state: "warm" } }, "sidebar"),
+  ).toBe("94% cached")
+  expect(
+    formatContextCacheLabel({ cacheHitPercent: 94, coldStart: false, cacheStale: false, cacheState: { state: "cold" } }, "sidebar"),
+  ).toBe("94% cached (cold)")
+  expect(
+    formatContextCacheLabel({ cacheHitPercent: 94, coldStart: false, cacheStale: false, cacheState: { state: "unknown" } }, "footer"),
+  ).toBe("94% cache")
 })

@@ -1,4 +1,7 @@
-import type { ExperimentalProviderUiRegistration } from "@opencode/plugin/tui/context"
+import type {
+  ExperimentalProviderSessionCacheState,
+  ExperimentalProviderUiRegistration,
+} from "@opencode/plugin/tui/context"
 import { createSignal } from "solid-js"
 
 type AuthEntry = NonNullable<ExperimentalProviderUiRegistration["auth"]>
@@ -62,6 +65,25 @@ export function createProviderUiRegistry() {
     }
   }
 
+  const sessionCacheStateFor = (
+    providerID: string | undefined,
+    sessionID: string | undefined,
+  ): ExperimentalProviderSessionCacheState | undefined => {
+    if (!providerID || !sessionID) return undefined
+    const getter = entries()
+      .filter(
+        (entry) => entry.registration.providerID === providerID && entry.registration.sessionCacheState !== undefined,
+      )
+      .at(-1)?.registration.sessionCacheState
+    if (!getter) return undefined
+    try {
+      return getter(sessionID)
+    } catch {
+      // Fail open when a plugin cache-state reader throws.
+      return undefined
+    }
+  }
+
   return {
     register,
     release,
@@ -69,6 +91,7 @@ export function createProviderUiRegistry() {
     modelActionFor,
     modelFiltersFor,
     runOnSessionCreated,
+    sessionCacheStateFor,
   }
 }
 
