@@ -560,6 +560,17 @@ export interface ExperimentalProviderAuthStatus {
   readonly attention?: "warning" | "error"
 }
 
+export type ExperimentalProviderSessionCacheReason = "idle" | "ttl" | "restart" | "reset" | "closed" | "account"
+
+export type ExperimentalProviderSessionCacheState =
+  | { readonly state: "warm"; readonly updatedAt?: number }
+  | {
+      readonly state: "cold"
+      readonly reason?: ExperimentalProviderSessionCacheReason
+      readonly updatedAt?: number
+    }
+  | { readonly state: "unknown" }
+
 export interface ExperimentalProviderUiRegistration {
   readonly providerID: string
   readonly auth?: {
@@ -587,6 +598,7 @@ export interface ExperimentalProviderUiRegistration {
     readonly sessionID: string
     readonly model: { readonly providerID: string; readonly modelID: string }
   }) => void | Promise<void>
+  readonly sessionCacheState?: (sessionID: string) => ExperimentalProviderSessionCacheState | undefined
 }
 
 export interface ExperimentalProviderUi {

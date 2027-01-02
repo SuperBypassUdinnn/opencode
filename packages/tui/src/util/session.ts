@@ -1,4 +1,5 @@
 import type { JobInfo, ModelInfo, SessionMessageAssistant, SessionMessageInfo } from "@opencode/client"
+import type { ExperimentalProviderSessionCacheState } from "@opencode/plugin/tui/context"
 import { lastAssistantWithUsage } from "@opencode/client/solid"
 import { SessionTurn } from "@opencode/util/session-turn"
 import { Locale } from "./locale"
@@ -72,6 +73,13 @@ export function contextUsage(
   messages: ReadonlyArray<SessionMessageInfo>,
   models: ReadonlyArray<ModelInfo> | undefined,
   boundary?: string,
+  options?: {
+    readonly sessionID?: string
+    readonly getSessionCacheState?: (
+      providerID: string | undefined,
+      sessionID: string | undefined,
+    ) => ExperimentalProviderSessionCacheState | undefined
+  },
 ) {
   const last = lastAssistantWithUsage(messages, boundary)
   if (!last) return
@@ -102,6 +110,7 @@ export function contextUsage(
     : hasCacheSupport
       ? SessionTurn.cacheHitPercent(last.tokens)
       : undefined
+  const cacheState = options?.getSessionCacheState?.(last.model.providerID, options.sessionID)
   return {
     tokens,
     percent: model?.limit.context ? Math.round((tokens / model.limit.context) * 100) : undefined,
@@ -109,8 +118,29 @@ export function contextUsage(
     cacheRead: Math.max(0, last.tokens.cache.read),
     cacheHitPercent,
     cacheStale: previousCacheHitPercent !== undefined,
+    ...(cacheState !== undefined ? { cacheState } : {}),
     coldStart: hasCacheSupport && promptTokens > 0 && last.tokens.cache.read <= 0,
   }
+}
+
+export type ContextCacheUsage = Pick<
+  NonNullable<ReturnType<typeof contextUsage>>,
+  "cacheHitPercent" | "coldStart" | "cacheStale" | "cacheState"
+>
+
+export function formatContextCacheLabel(
+  usage: ContextCacheUsage,
+  mode: "sidebar" | "footer",
+): string | undefined {
+  if (usage.cacheHitPercent === undefined) return undefined
+  if (usage.coldStart) return mode === "sidebar" ? "cold start · 0% cached" : undefined
+  const unit = mode === "sidebar" ? "cached" : "cache"
+  if (usage.cacheStale) return `${usage.cacheHitPercent}% ${unit} (prev)`
+  if (usage.cacheState?.state === "cold") {
+    const suffix = mode === "sidebar" && usage.cacheState.reason ? `cold · ${usage.cacheState.reason}` : "cold"
+    return `${usage.cacheHitPercent}% ${unit} (${suffix})`
+  }
+  return `${usage.cacheHitPercent}% ${unit}`
 }
 
 export function formatContextUsage(tokens: number, percent?: number) {

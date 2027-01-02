@@ -2,8 +2,10 @@
 import { expect, test } from "bun:test"
 import { RGBA } from "@opentui/core"
 import { testRender } from "@opentui/solid"
-import type { Context } from "@opencode/plugin/tui/context"
+import type { Context, ExperimentalProviderSessionCacheState } from "@opencode/plugin/tui/context"
+import { createSignal } from "solid-js"
 import { SidebarContext } from "../../src/feature-plugins/sidebar/context"
+import { providerUiRegistry } from "../../src/plugin/provider-ui"
 
 function context(options?: { cost?: number; tokens?: number }) {
   const color = RGBA.fromInts(200, 200, 200)
@@ -207,6 +209,63 @@ test("sidebar shows previous cache hit labeled (prev) while running without cach
     expect(frame).toContain("94% cached (prev)")
     expect(frame).not.toContain("cold start")
   } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("sidebar reactively updates cache state label from providerUi without a new message", async () => {
+  const color = RGBA.fromInts(200, 200, 200)
+  const [cacheState, setCacheState] = createSignal<ExperimentalProviderSessionCacheState>({ state: "warm" })
+  const unregister = providerUiRegistry.register("test-cache-plugin", {
+    providerID: "test-provider",
+    sessionCacheState: (sessionID) => (sessionID === "s-live" ? cacheState() : undefined),
+  })
+  const ctx = {
+    theme: { text: { base: color, muted: color } },
+    data: {
+      session: {
+        get: () => ({ location: { directory: "/workspace" }, cost: 0 }),
+        cost: () => 0,
+        message: {
+          list: () => [
+            {
+              id: "m1",
+              type: "assistant",
+              model: { providerID: "test-provider", id: "test-model" },
+              time: { created: 1, completed: 2 },
+              tokens: { input: 10_000, output: 50, reasoning: 0, cache: { read: 90_000, write: 0 } },
+            },
+          ],
+        },
+      },
+      location: {
+        model: { list: () => [] },
+      },
+    },
+  } as unknown as Context
+
+  const app = await testRender(() => <SidebarContext context={ctx} sessionID="s-live" />, {
+    width: 48,
+    height: 10,
+  })
+  try {
+    await app.renderOnce()
+    expect(app.captureCharFrame()).toContain("90% cached")
+    expect(app.captureCharFrame()).not.toContain("cold")
+
+    setCacheState({ state: "cold", reason: "ttl" })
+    await app.renderOnce()
+    expect(app.captureCharFrame()).toContain("90% cached (cold · ttl)")
+
+    setCacheState({ state: "cold", reason: "account" })
+    await app.renderOnce()
+    expect(app.captureCharFrame()).toContain("90% cached (cold · account)")
+
+    setCacheState({ state: "warm" })
+    await app.renderOnce()
+    expect(app.captureCharFrame()).not.toContain("cold")
+  } finally {
+    unregister()
     app.renderer.destroy()
   }
 })

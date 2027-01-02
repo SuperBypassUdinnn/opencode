@@ -1,6 +1,7 @@
 import { Plugin } from "@opencode/plugin/tui"
 import { createMemo, createSignal, Match, Show, Switch, useContext } from "solid-js"
-import { contextUsage, formatContextUsage } from "../../util/session"
+import { providerUiRegistry } from "../../plugin/provider-ui"
+import { contextUsage, formatContextCacheLabel, formatContextUsage } from "../../util/session"
 import { useTerminalDimensions } from "../../util/terminal-dimensions"
 import { TextAttributes } from "@opentui/core"
 import { useInteractivity } from "../../context/interactivity"
@@ -44,6 +45,10 @@ export function PromptFooter(props: {
       props.context.data.session.message.list(props.sessionID),
       props.context.data.location.model.list(session.location),
       session.revert?.messageID,
+      {
+        sessionID: props.sessionID,
+        getSessionCacheState: providerUiRegistry.sessionCacheStateFor,
+      },
     )
     const totalCost = props.context.data.session.cost(props.sessionID)
     const subagentCost = session.parentID ? 0 : Math.max(0, totalCost - (session.cost ?? 0))
@@ -52,11 +57,7 @@ export function PromptFooter(props: {
       totalCost > 0 ? money.format(totalCost) : undefined,
     ].filter((item): item is string => Boolean(item))
     const extras = [
-      usage?.cacheHitPercent !== undefined && !usage.coldStart
-        ? usage.cacheStale
-          ? `${usage.cacheHitPercent}% cache (prev)`
-          : `${usage.cacheHitPercent}% cache`
-        : undefined,
+      usage ? formatContextCacheLabel(usage, "footer") : undefined,
       subagentCost > 0 ? `${money.format(subagentCost)} sub` : undefined,
     ].filter((item): item is string => Boolean(item))
     return { core, extras }
