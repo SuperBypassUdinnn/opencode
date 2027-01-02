@@ -31,14 +31,8 @@ const mapCause = (cause: unknown) =>
 
 const headers = { accept: "application/vnd.github+json", "user-agent": "opencode-fork-updater" }
 
-interface ReleaseAsset {
-  readonly name: string
-  readonly browser_download_url: string
-}
-
 interface Release {
   readonly tag_name: string
-  readonly assets: ReleaseAsset[]
 }
 
 type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>
@@ -50,15 +44,9 @@ interface LatestReleaseCacheEntry {
 
 const latestReleaseCache = new Map<string, LatestReleaseCacheEntry>()
 
-async function getRelease(query: string): Promise<Release> {
-  const response = await fetch(`https://api.github.com/repos/${OPENCODE_FORK_RELEASES_REPO}${query}`, { headers })
-  if (response.status === 404)
-    throw failure(
-      `No fork release was found in ${OPENCODE_FORK_RELEASES_REPO} (${query}).`,
-      "Publish a fork release first, then run opencode upgrade again.",
-    )
-  if (!response.ok) throw failure(`The GitHub release lookup returned HTTP ${response.status}.`)
-  return (await response.json()) as Release
+export function forkReleaseAssetUrl(repo: string, version: string, asset: string): string {
+  const tag = version.startsWith("v") ? version : `v${version}`
+  return `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(asset)}`
 }
 
 function versionFromReleaseLocation(location: string | null, repo: string): string | undefined {
@@ -112,6 +100,11 @@ export async function resolveForkLatestVersion(
       `No fork release was found in ${repo} (/releases/latest).`,
       "Publish a fork release first, then run opencode upgrade again.",
     )
+  if ((response.status === 403 || response.status === 429) && response.headers.get("x-ratelimit-remaining") === "0")
+    throw failure(
+      `GitHub API rate limit exceeded while checking for fork updates (HTTP ${response.status}).`,
+      "Wait a few minutes for the rate limit to reset, then run opencode upgrade again.",
+    )
   if (!response.ok) throw failure(`The GitHub release lookup returned HTTP ${response.status}.`)
   const data = (await response.json()) as Release
   const version = data.tag_name.replace(/^v/, "")
@@ -161,54 +154,76 @@ function checksumOf(sums: ArrayBuffer, name: string) {
   return expected
 }
 
-async function download(url: string): Promise<ArrayBuffer> {
-  const response = await fetch(url, { headers: { "user-agent": "opencode-fork-updater" } })
+async function download(
+  url: string,
+  fetchImpl: FetchLike,
+  notFound?: { readonly detail: string; readonly retry: string },
+): Promise<ArrayBuffer> {
+  const response = await fetchImpl(url, { headers: { "user-agent": "opencode-fork-updater" } })
+  if (response.status === 404 && notFound) throw failure(notFound.detail, notFound.retry)
   if (!response.ok) throw failure(`The download of a release asset returned HTTP ${response.status}.`)
   return response.arrayBuffer()
+}
+
+export interface InstallForkReleaseOptions {
+  readonly repo?: string
+  readonly fetchImpl?: FetchLike
+  readonly asset?: string
+  readonly executable?: string
+}
+
+/** Downloads the release archive directly from GitHub Releases web URLs (avoiding REST API rate limits), verifies it against SHA256SUMS-linux, and replaces the target binary atomically. */
+export async function installForkRelease(
+  version: string,
+  options: InstallForkReleaseOptions = {},
+): Promise<void> {
+  const repo = options.repo ?? OPENCODE_FORK_RELEASES_REPO
+  const fetchImpl = options.fetchImpl ?? fetch
+  const normalized = version.trim().replace(/^v/, "")
+  const tag = `v${normalized}`
+  const executable = options.executable ?? (await realpath(process.execPath).catch(() => process.execPath))
+  // Stage the download beside the executable so the final rename cannot cross filesystems.
+  const staging = await mkdtemp(path.join(path.dirname(executable), ".opencode-update-"))
+  try {
+    const name = options.asset ?? assetName()
+    const sumsUrl = forkReleaseAssetUrl(repo, normalized, "SHA256SUMS-linux")
+    const assetUrl = forkReleaseAssetUrl(repo, normalized, name)
+
+    const [expected, archive] = await Promise.all([
+      download(sumsUrl, fetchImpl, {
+        detail: `Release ${tag} in ${repo} has no SHA256SUMS-linux asset to verify against.`,
+        retry: `Check that release ${tag} exists with a SHA256SUMS-linux asset, then run opencode upgrade again.`,
+      }).then((sums) => checksumOf(sums, name)),
+      (async () => {
+        const file = path.join(staging, name)
+        const bytes = await download(assetUrl, fetchImpl, {
+          detail: `Release ${tag} has no ${name} asset.`,
+          retry: "Pick the archive for your platform from the release page, then run opencode upgrade again.",
+        })
+        await Bun.write(file, bytes)
+        const hasher = new Bun.CryptoHasher("sha256")
+        hasher.update(await Bun.file(file).bytes())
+        return { file, digest: hasher.digest("hex") }
+      })(),
+    ])
+    if (archive.digest !== expected)
+      throw failure(
+        `The downloaded ${name} does not match its SHA256 checksum.`,
+        "Run opencode upgrade again; if it keeps failing, the release assets may be corrupt.",
+      )
+
+    await $`tar -xzf ${archive.file} -C ${staging}`
+    const binary = path.join(staging, "opencode")
+    await chmod(binary, 0o755)
+    await rename(binary, executable)
+  } finally {
+    await rm(staging, { recursive: true, force: true }).catch(() => {})
+  }
 }
 
 /** Downloads the release archive, verifies it against SHA256SUMS-linux, and replaces the running binary. */
 export const forkInstall = (version: string) =>
   Effect.tryPromise({
-    try: async () => {
-      const executable = await realpath(process.execPath).catch(() => process.execPath)
-      // Stage the download beside the executable so the final rename cannot cross filesystems.
-      const staging = await mkdtemp(path.join(path.dirname(executable), ".opencode-update-"))
-      try {
-        const name = assetName()
-        const release = await getRelease(`/releases/tags/v${version}`)
-        const asset = release.assets.find((candidate) => candidate.name === name)
-        if (!asset)
-          throw failure(
-            `Release v${version} has no ${name} asset.`,
-            "Pick the archive for your platform from the release page, then run opencode upgrade again.",
-          )
-        const sums = release.assets.find((candidate) => candidate.name === "SHA256SUMS-linux")
-        if (!sums) throw failure(`Release v${version} has no SHA256SUMS-linux asset to verify against.`)
-
-        const [expected, archive] = await Promise.all([
-          download(sums.browser_download_url).then((sums) => checksumOf(sums, name)),
-          (async () => {
-            const file = path.join(staging, name)
-            await Bun.write(file, await download(asset.browser_download_url))
-            const hasher = new Bun.CryptoHasher("sha256")
-            hasher.update(await Bun.file(file).bytes())
-            return { file, digest: hasher.digest("hex") }
-          })(),
-        ])
-        if (archive.digest !== expected)
-          throw failure(
-            `The downloaded ${name} does not match its SHA256 checksum.`,
-            "Run opencode upgrade again; if it keeps failing, the release assets may be corrupt.",
-          )
-
-        await $`tar -xzf ${archive.file} -C ${staging}`
-        const binary = path.join(staging, "opencode")
-        await chmod(binary, 0o755)
-        await rename(binary, executable)
-      } finally {
-        await rm(staging, { recursive: true, force: true }).catch(() => {})
-      }
-    },
+    try: () => installForkRelease(version),
     catch: mapCause,
   })
